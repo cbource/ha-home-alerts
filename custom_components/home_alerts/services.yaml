@@ -35,6 +35,10 @@ send:
     tag:
       selector:
         text:
+    data:
+      example: '{"actions": [{"action": "LOCK_FRONT_DOOR", "title": "Lock now"}], "url": "/lovelace/0"}'
+      selector:
+        object:
 acknowledge:
   fields:
     tag:

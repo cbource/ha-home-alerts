@@ -12,8 +12,9 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 
-from .const import CONF_SIDEBAR, DOMAIN, SUBENTRY_RULE
-from .recommend import async_install, async_recommendations
+from .const import CONF_SIDEBAR, DOMAIN, PRIORITIES, SUBENTRY_RULE
+from .convert import async_prepare, async_scan
+from .recommend import async_dismiss, async_install, async_recommendations
 
 URL_PATH = "home-alerts"
 STATIC_URL = f"/{DOMAIN}_static/panel.js"
@@ -31,6 +32,8 @@ async def async_update_panel(hass: HomeAssistant, entry_settings: dict[str, Any]
         websocket_api.async_register_command(hass, ws_overview)
         websocket_api.async_register_command(hass, ws_recommendations)
         websocket_api.async_register_command(hass, ws_install)
+        for command in (ws_dismiss, ws_automations, ws_convert, ws_undo):
+            websocket_api.async_register_command(hass, command)
         hass.data[_WS_DONE] = True
     wanted = entry_settings is not None and entry_settings.get(CONF_SIDEBAR, True)
     if not wanted:
@@ -147,3 +150,81 @@ def ws_install(
         connection.send_error(msg["id"], "not_loaded", "Home Alerts is not set up")
         return
     connection.send_result(msg["id"], async_install(hass, entry, msg["keys"]))
+
+
+def _guard(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]):
+    entry = _loaded_entry(hass)
+    if entry is None:
+        connection.send_error(msg["id"], "not_loaded", "Home Alerts is not set up")
+    return entry
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "home_alerts/dismiss",
+        vol.Required("key"): str,
+        vol.Optional("dismissed", default=True): bool,
+    }
+)
+@callback
+def ws_dismiss(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Hide a recommendation, or bring it back."""
+    if (entry := _guard(hass, connection, msg)) is None:
+        return
+    async_dismiss(entry, msg["key"], msg["dismissed"])
+    connection.send_result(msg["id"], {"ok": True})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "home_alerts/automations"})
+@callback
+def ws_automations(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Automations that send notifications Home Alerts could take over."""
+    if (entry := _guard(hass, connection, msg)) is None:
+        return
+    connection.send_result(msg["id"], {"automations": async_scan(hass, entry.runtime_data)})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "home_alerts/convert",
+        vol.Required("entity_id"): str,
+        vol.Optional("priority"): vol.In(PRIORITIES),
+    }
+)
+@callback
+def ws_convert(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """The rewritten automation; the page saves it through the automation editor API."""
+    if (entry := _guard(hass, connection, msg)) is None:
+        return
+    result = async_prepare(hass, entry.runtime_data, msg["entity_id"], msg.get("priority"))
+    if result is None:
+        connection.send_error(msg["id"], "not_convertible", "Nothing to convert here")
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "home_alerts/undo", vol.Required("entity_id"): str}
+)
+@callback
+def ws_undo(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """The automation as it was before conversion."""
+    if (entry := _guard(hass, connection, msg)) is None:
+        return
+    original = entry.runtime_data.prefs.get("converted", {}).get(msg["entity_id"])
+    if not original or not original.get("id"):
+        connection.send_error(msg["id"], "not_found", "No saved copy of this automation")
+        return
+    connection.send_result(msg["id"], {"id": original["id"], "config": original})

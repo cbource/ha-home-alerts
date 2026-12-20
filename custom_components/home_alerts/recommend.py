@@ -6,8 +6,11 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
+from .conditions import describe
 from .const import (
     COND_EVENT,
     CONF_CHECKS,
@@ -34,7 +37,9 @@ from .group import (
     default_exclude_labels,
     resolve_group,
 )
-from .suggest import Suggestion, async_suggest
+from .suggest import Suggestion, async_suggest, entity_name
+
+GROUP_DETAIL_LIMIT = 300
 
 # Category id -> (title, icon). Order is the display order.
 CATEGORIES: dict[str, tuple[str, str]] = {
@@ -108,9 +113,38 @@ def _all_suggestions(hass: HomeAssistant) -> list[Suggestion]:
     return found
 
 
+def details(hass: HomeAssistant, entity_id: str) -> dict[str, Any]:
+    """Exactly which device and sensor an alert uses, and what it reads now."""
+    ent = er.async_get(hass).async_get(entity_id)
+    dev = dr.async_get(hass).async_get(ent.device_id) if ent and ent.device_id else None
+    area_id = (ent.area_id if ent else None) or (dev.area_id if dev else None)
+    area = ar.async_get(hass).async_get_area(area_id) if area_id else None
+    state = hass.states.get(entity_id)
+    reading = "not loaded"
+    if state is not None:
+        unit = state.attributes.get("unit_of_measurement") or ""
+        reading = f"{state.state} {unit}".strip()
+    return {
+        "entity_id": entity_id,
+        "sensor": entity_name(hass, entity_id),
+        "device": (dev.name_by_user or dev.name) if dev else None,
+        "model": " ".join(x for x in (dev.manufacturer, dev.model) if x) if dev else None,
+        "area": area.name if area else None,
+        "integration": ent.platform if ent else entity_id.split(".", 1)[0],
+        "state": reading,
+    }
+
+
+def _dismissed(entry: ConfigEntry) -> set[str]:
+    engine = getattr(entry, "runtime_data", None)
+    return set(engine.prefs.get("dismissed", [])) if engine is not None else set()
+
+
 def async_recommendations(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
     """Everything worth adding that is not set up yet, by category."""
     covered, groups = _covered(entry)
+    dismissed = _dismissed(entry)
+    hidden: list[dict[str, Any]] = []
     by_category: dict[str, list[dict[str, Any]]] = {key: [] for key in CATEGORIES}
     for sug in _all_suggestions(hass):
         kind = sug.template.kind
@@ -119,17 +153,22 @@ def async_recommendations(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, 
         key = (sug.entity_id, sug.check[CONF_CONDITION], str(sug.check[CONF_VALUE]))
         if key in covered:
             continue
-        by_category[KIND_CATEGORY.get(kind, "devices")].append(
-            {
-                "key": sug.key,
-                "name": sug.name,
-                "entity_id": sug.entity_id,
-                "label": sug.template.label,
-                "priority": sug.priority,
-                # Pre-tick the important ones; updates and info stay opt-in.
-                "default": PRIORITY_RANK[sug.priority] >= PRIORITY_RANK["normal"],
-            }
-        )
+        item = {
+            "key": sug.key,
+            "name": sug.name,
+            "entity_id": sug.entity_id,
+            "label": sug.template.label,
+            "priority": sug.priority,
+            "when": describe(sug.check),
+            "message": sug.check.get("message"),
+            "details": details(hass, sug.entity_id),
+            # Pre-tick the important ones; updates and info stay opt-in.
+            "default": PRIORITY_RANK[sug.priority] >= PRIORITY_RANK["normal"],
+        }
+        if sug.key in dismissed:
+            hidden.append({**item, "kind": "alert"})
+            continue
+        by_category[KIND_CATEGORY.get(kind, "devices")].append(item)
     categories = []
     for cat_id, (title, icon) in CATEGORIES.items():
         items = sorted(
@@ -143,20 +182,38 @@ def async_recommendations(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, 
         if rec["group"][CONF_KIND] in groups:
             continue
         cfg = {**rec["group"], CONF_EXCLUDE_LABELS: exclude}
-        count = len(resolve_group(hass, cfg))
-        if count:
-            group_recs.append(
-                {
-                    "key": rec_id,
-                    "title": rec["title"],
-                    "icon": rec["icon"],
-                    "description": rec["description"],
-                    "priority": rec["priority"],
-                    "count": count,
-                    "default": rec["default"],
-                }
-            )
-    return {"groups": group_recs, "categories": categories}
+        checks = resolve_group(hass, cfg)
+        if checks:
+            item = {
+                "key": rec_id,
+                "title": rec["title"],
+                "name": rec["title"],
+                "icon": rec["icon"],
+                "description": rec["description"],
+                "priority": rec["priority"],
+                "count": len(checks),
+                "default": rec["default"],
+                "entities": [
+                    {**details(hass, c[CONF_ENTITY_ID]), "when": describe(c)}
+                    for c in checks[:GROUP_DETAIL_LIMIT]
+                ],
+            }
+            if rec_id in dismissed:
+                hidden.append({**item, "kind": "group", "label": rec["description"]})
+                continue
+            group_recs.append(item)
+    return {"groups": group_recs, "categories": categories, "dismissed": hidden}
+
+
+def async_dismiss(entry: ConfigEntry, key: str, dismissed: bool) -> None:
+    """Hide a recommendation, or bring it back."""
+    engine = entry.runtime_data
+    keys: list[str] = engine.prefs.setdefault("dismissed", [])
+    if dismissed and key not in keys:
+        keys.append(key)
+    elif not dismissed and key in keys:
+        keys.remove(key)
+    engine.async_save_prefs()
 
 
 def _rule_data(title: str, checks: list[dict[str, Any]], priority: str) -> dict[str, Any]:

@@ -91,7 +91,13 @@ class Router:
         return True
 
     async def async_send(
-        self, targets: list[str], title: str, message: str, priority: str, tag: str
+        self,
+        targets: list[str],
+        title: str,
+        message: str,
+        priority: str,
+        tag: str,
+        extra: dict[str, Any] | None = None,
     ) -> list[str]:
         """Send to every target and return the ones that worked."""
         sent: list[str] = []
@@ -115,28 +121,40 @@ class Router:
                 else:
                     data_actions = None
                 # tag (iOS: apns-collapse-id via "tag") lets a later message replace or clear it.
-                data["data"] = {"tag": tag, "group": "home_alerts", "push": push}
-                if data_actions:
-                    data["data"]["actions"] = data_actions
+                payload: dict[str, Any] = {
+                    k: v for k, v in (extra or {}).items() if k not in ("push", "tag")
+                }
+                payload.update({"tag": tag, "push": {**(extra or {}).get("push", {}), **push}})
+                payload.setdefault("group", "home_alerts")
+                actions = list(payload.get("actions") or []) + (data_actions or [])
+                if actions:
+                    payload["actions"] = actions
+                data["data"] = payload
             if await self._notify(service, data):
                 sent.append(target)
         return sent
 
     async def async_route(
-        self, destinations: list[str], title: str, message: str, priority: str, tag: str
+        self,
+        destinations: list[str],
+        title: str,
+        message: str,
+        priority: str,
+        tag: str,
+        extra: dict[str, Any] | None = None,
     ) -> tuple[list[str], bool]:
         """Resolve and send. Smart falls back to the phones when the PC cannot be reached.
 
         Returns the targets that worked and whether the fallback was used.
         """
         targets = self.targets(destinations, priority)
-        sent = await self.async_send(targets, title, message, priority, tag)
+        sent = await self.async_send(targets, title, message, priority, tag, extra)
         pc_failed = any(t.startswith("pc:") and t not in sent for t in targets)
         if DEST_SMART in destinations and pc_failed:
             phones = [f"phone:{p}" for p in self.phones if f"phone:{p}" not in targets]
             if phones:
                 _LOGGER.info("PC unreachable, sending to the phones instead")
-                sent += await self.async_send(phones, title, message, priority, tag)
+                sent += await self.async_send(phones, title, message, priority, tag, extra)
                 return sent, True
         return sent, False
 

@@ -28,6 +28,7 @@ const TABS = [
   ["now", "Now", "mdi:bell-ring-outline"],
   ["recommended", "Recommended", "mdi:star-four-points-outline"],
   ["rules", "Rules", "mdi:tune-variant"],
+  ["automations", "Automations", "mdi:robot-outline"],
   ["activity", "Activity", "mdi:chart-timeline-variant"],
 ];
 const TARGET_ICON = { phone: "mdi:cellphone", pc: "mdi:monitor", in_app: "mdi:home-assistant" };
@@ -78,6 +79,9 @@ class HomeAlertsPanel extends HTMLElement {
     this._collapsed = new Set();
     this._recs = null;
     this._toast = null;
+    this._expanded = new Set();
+    this._autos = null;
+    this._autoPrio = {};
   }
 
   set hass(hass) {
@@ -94,7 +98,7 @@ class HomeAlertsPanel extends HTMLElement {
 
   connectedCallback() {
     this._timer = setInterval(() => {
-      if (this._tab !== "recommended" && !this._flow && !document.hidden) this._load();
+      if (!["recommended", "automations"].includes(this._tab) && !this._flow && !document.hidden) this._load();
     }, 15000);
   }
 
@@ -170,6 +174,7 @@ class HomeAlertsPanel extends HTMLElement {
   _setTab(tab) {
     this._tab = tab;
     if (tab === "recommended" && !this._recs) this._loadRecs();
+    if (tab === "automations") this._loadAutos();
     this._render();
     if (this._scroller) this._scroller.scrollTop = 0;
   }
@@ -214,6 +219,7 @@ class HomeAlertsPanel extends HTMLElement {
       now: () => this._now(data),
       recommended: () => this._recommended(),
       rules: () => this._rules(data),
+      automations: () => this._automations(),
       activity: () => this._activity(data),
     }[this._tab]();
     page.append(body);
@@ -356,38 +362,24 @@ class HomeAlertsPanel extends HTMLElement {
       wrap.append(el("div", { class: "loading", text: "Looking through your home…" }));
       return wrap;
     }
-    const total = this._recs.groups.length
-      + this._recs.categories.reduce((s, c) => s + c.items.length, 0);
+    const recs = this._recs;
+    const total = recs.groups.length + recs.categories.reduce((s, c) => s + c.items.length, 0);
     if (!total) {
       wrap.append(el("div", { class: "empty card" },
         el("div", { class: "empty-art" }, icon("mdi:check-decagram")),
         el("h3", { text: "You're fully covered" }),
-        el("p", { text: "Every alert Home Alerts knows about for your devices is already set up." })));
-      return wrap;
+        el("p", { text: "Every alert Home Alerts knows about for your devices is set up or dismissed." })));
+    } else {
+      wrap.append(el("p", { class: "intro",
+        text: "Alerts worth having, based on your devices. Important ones are ticked. Open any item to see exactly which device and sensor it uses, dismiss the ones you don't want, then install the rest in one go. Each category becomes one rule you can tune later." }));
     }
-    wrap.append(el("p", { class: "intro",
-      text: "Alerts worth having, based on your devices. Important ones are ticked. Pick what you want and install them in one go: each category becomes one rule you can tune later." }));
 
-    if (this._recs.groups.length) {
+    if (recs.groups.length) {
       wrap.append(el("h2", { class: "section", text: "Whole-home rules" }));
-      const grid = el("div", { class: "grid" });
-      for (const group of this._recs.groups) {
-        const on = this._selected.has(group.key);
-        grid.append(el("button", {
-          class: `pick-card card ${on ? "on" : ""}`,
-          onclick: () => this._toggle(group.key),
-        },
-        el("div", { class: "pick-top" }, el("div", { class: "pick-icon" }, icon(group.icon)),
-          el("div", { class: "check" }, icon(on ? "mdi:check-circle" : "mdi:circle-outline"))),
-        el("div", { class: "pick-title", text: group.title }),
-        el("div", { class: "pick-desc", text: group.description }),
-        el("div", { class: "pick-meta" }, pill(group.priority),
-          el("span", { text: `${group.count} entities` }))));
-      }
-      wrap.append(grid);
+      for (const group of recs.groups) wrap.append(this._groupCard(group));
     }
 
-    for (const cat of this._recs.categories) {
+    for (const cat of recs.categories) {
       const chosen = cat.items.filter((i) => this._selected.has(i.key)).length;
       const collapsed = this._collapsed.has(cat.id);
       const all = chosen === cat.items.length;
@@ -407,22 +399,222 @@ class HomeAlertsPanel extends HTMLElement {
         }, text: all ? "Select none" : "Select all" }),
       );
       const card = el("div", { class: "card cat" }, head);
-      if (!collapsed) {
-        for (const item of cat.items) {
-          const on = this._selected.has(item.key);
-          card.append(el("label", { class: `item ${on ? "on" : ""}`, onclick: (ev) => {
-            ev.preventDefault();
-            this._toggle(item.key);
-          } },
-          el("div", { class: "box" }, icon(on ? "mdi:checkbox-marked" : "mdi:checkbox-blank-outline")),
-          el("div", { class: "item-text" }, el("div", { class: "item-name", text: item.name }),
-            el("div", { class: "item-label", text: item.label })),
-          pill(item.priority)));
+      if (!collapsed) for (const item of cat.items) card.append(this._itemRow(item));
+      wrap.append(card);
+    }
+
+    if (recs.dismissed.length) {
+      const open = this._showDismissed;
+      const card = el("div", { class: "card cat" },
+        el("div", { class: "cat-head" },
+          el("button", { class: "cat-toggle", onclick: () => { this._showDismissed = !open; this._render(); } },
+            icon(open ? "mdi:chevron-down" : "mdi:chevron-right")),
+          el("div", { class: "cat-icon muted" }, icon("mdi:eye-off-outline")),
+          el("div", { class: "cat-title" }, el("span", { text: "Dismissed" }),
+            el("span", { class: "cat-count", text: `${recs.dismissed.length} hidden from the list` }))));
+      if (open) {
+        for (const item of recs.dismissed) {
+          card.append(el("div", { class: "item" },
+            el("div", { class: "box muted" }, icon(item.kind === "group" ? "mdi:home-group" : "mdi:eye-off-outline")),
+            el("div", { class: "item-text" }, el("div", { class: "item-name", text: item.name }),
+              el("div", { class: "item-label", text: item.label })),
+            el("button", { class: "link", text: "Restore", onclick: () => this._dismiss(item.key, false) })));
         }
       }
       wrap.append(card);
     }
     wrap.append(el("div", { class: "spacer" }));
+    return wrap;
+  }
+
+  _detailGrid(d, extra = []) {
+    const rows = [
+      ["Device", d.device || "No device"],
+      ["Model", d.model],
+      ["Area", d.area || "No area"],
+      ["Sensor", d.sensor],
+      ["Entity", d.entity_id],
+      ["Integration", d.integration],
+      ["Now", d.state],
+      ...extra,
+    ].filter(([, v]) => v);
+    return el("div", { class: "details" }, ...rows.map(([k, v]) =>
+      el("div", { class: "detail" }, el("span", { class: "detail-k", text: k }),
+        el("span", { class: `detail-v ${k === "Entity" ? "mono" : ""}`, text: String(v) }))));
+  }
+
+  _itemRow(item) {
+    const on = this._selected.has(item.key);
+    const open = this._expanded.has(item.key);
+    const row = el("div", { class: `item ${on ? "on" : ""}`, onclick: () => this._toggle(item.key) },
+      el("div", { class: "box" }, icon(on ? "mdi:checkbox-marked" : "mdi:checkbox-blank-outline")),
+      el("div", { class: "item-text" }, el("div", { class: "item-name", text: item.name }),
+        el("div", { class: "item-label", text: [item.label, item.details?.area].filter(Boolean).join(" · ") })),
+      pill(item.priority),
+      el("button", { class: "icon-btn", title: open ? "Hide details" : "Show details", onclick: (ev) => {
+        ev.stopPropagation();
+        if (open) this._expanded.delete(item.key); else this._expanded.add(item.key);
+        this._render();
+      } }, icon(open ? "mdi:chevron-up" : "mdi:information-outline")));
+    if (!open) return row;
+    return el("div", { class: "item-wrap" }, row,
+      el("div", { class: "item-more" },
+        this._detailGrid(item.details, [["Alerts when", item.when], ["Message", item.message]]),
+        el("div", { class: "row-end" },
+          el("button", { class: "link", onclick: () => this._dismiss(item.key, true) },
+            icon("mdi:eye-off-outline"), el("span", { text: "Dismiss" })))));
+  }
+
+  _groupCard(group) {
+    const on = this._selected.has(group.key);
+    const open = this._expanded.has(group.key);
+    const card = el("div", { class: `card group-card ${on ? "on" : ""}` });
+    card.append(el("div", { class: "group-top", onclick: () => this._toggle(group.key) },
+      el("div", { class: "pick-icon" }, icon(group.icon)),
+      el("div", { class: "item-text" },
+        el("div", { class: "pick-title", text: group.title }),
+        el("div", { class: "pick-desc", text: group.description }),
+        el("div", { class: "pick-meta" }, pill(group.priority), el("span", { text: `${group.count} entities` }))),
+      el("div", { class: "check" }, icon(on ? "mdi:check-circle" : "mdi:circle-outline"))));
+    const bar = el("div", { class: "group-bar" },
+      el("button", { class: "link", onclick: () => {
+        if (open) this._expanded.delete(group.key); else this._expanded.add(group.key);
+        this._render();
+      } }, icon(open ? "mdi:chevron-up" : "mdi:format-list-bulleted"),
+      el("span", { text: open ? "Hide what it covers" : `See the ${group.count} entities it covers` })),
+      el("div", { class: "grow" }),
+      el("button", { class: "link", onclick: () => this._dismiss(group.key, true) },
+        icon("mdi:eye-off-outline"), el("span", { text: "Dismiss" })));
+    card.append(bar);
+    if (open) {
+      const list = el("div", { class: "covers" });
+      for (const ent of group.entities) {
+        list.append(el("div", { class: "cover-row" },
+          el("div", { class: "item-text" },
+            el("div", { class: "item-name", text: ent.device || ent.sensor }),
+            el("div", { class: "item-label mono", text: ent.entity_id })),
+          el("div", { class: "cover-side" },
+            el("span", { text: ent.area || "" }),
+            el("span", { class: "cover-state", text: ent.state }))));
+      }
+      if (group.count > group.entities.length) {
+        list.append(el("div", { class: "item-label", text: `…and ${group.count - group.entities.length} more` }));
+      }
+      card.append(list);
+    }
+    return card;
+  }
+
+  async _dismiss(key, dismissed) {
+    try {
+      await this._hass.callWS({ type: "home_alerts/dismiss", key, dismissed });
+      this._selected.delete(key);
+      this._flash(dismissed ? "Dismissed. Find it again at the bottom of the list." : "Restored");
+    } catch (err) {
+      this._error = err.message || String(err);
+    }
+    const recs = await this._hass.callWS({ type: "home_alerts/recommendations" }).catch(() => null);
+    if (recs) this._recs = recs;
+    this._render();
+  }
+
+  // ----------------------------------------------------------- automations
+
+  async _loadAutos() {
+    this._autos = null;
+    this._render();
+    try {
+      this._autos = (await this._hass.callWS({ type: "home_alerts/automations" })).automations;
+    } catch (err) {
+      this._error = err.message || String(err);
+      this._autos = [];
+    }
+    this._render();
+  }
+
+  async _convert(auto, undo = false) {
+    const question = undo
+      ? `Put "${auto.name}" back the way it was?`
+      : `Convert "${auto.name}"? Its phone/PC notifications will go through Home Alerts. Everything else stays the same, and you can undo this.`;
+    if (!confirm(question)) return;
+    this._busyAuto = auto.entity_id;
+    this._render();
+    try {
+      const msg = undo
+        ? { type: "home_alerts/undo", entity_id: auto.entity_id }
+        : { type: "home_alerts/convert", entity_id: auto.entity_id, priority: this._autoPrio[auto.entity_id] || auto.priority };
+      const result = await this._hass.callWS(msg);
+      await this._hass.callApi("POST", `config/automation/config/${result.id}`, result.config);
+      this._flash(undo ? "Automation restored" : "Automation converted");
+    } catch (err) {
+      this._error = err.body?.message || err.message || String(err);
+    }
+    this._busyAuto = null;
+    setTimeout(() => this._loadAutos(), 1200);
+  }
+
+  _automations() {
+    const wrap = el("div", { class: "stack" });
+    wrap.append(el("p", { class: "intro",
+      text: "Automations that send notifications to your phones or PC. Converting swaps only those notification steps for one Home Alerts alert, so they follow Smart routing, quiet hours and priorities. Triggers, conditions, speakers, TV overlays and notifications to other people are not touched. Buttons, links and tags are kept. You can undo any conversion." }));
+    if (!this._autos) {
+      wrap.append(el("div", { class: "loading", text: "Scanning your automations…" }));
+      return wrap;
+    }
+    if (!this._autos.length) {
+      wrap.append(el("div", { class: "empty card" }, el("div", { class: "empty-art" }, icon("mdi:robot-happy-outline")),
+        el("h3", { text: "Nothing to convert" }),
+        el("p", { text: "None of your automations notify your phones or PC directly." })));
+      return wrap;
+    }
+    for (const auto of this._autos) {
+      const busy = this._busyAuto === auto.entity_id;
+      const status = auto.converted ? ["Converted", "ok"] : auto.editable ? ["Ready", "ready"] : ["YAML: edit by hand", "warn"];
+      const lines = el("div", { class: "auto-lines" });
+      if (!auto.converted) {
+        lines.append(el("div", { class: "auto-line" }, icon("mdi:swap-horizontal"),
+          el("span", { text: `${auto.replaced} notification step${auto.replaced === 1 ? "" : "s"} become${auto.replaced === 1 ? "s" : ""} ${auto.sends} Home Alerts alert${auto.sends === 1 ? "" : "s"}` })));
+      }
+      for (const svc of auto.kept) {
+        lines.append(el("div", { class: "auto-line muted" }, icon("mdi:arrow-right-thin"),
+          el("span", { text: `Still sends directly: ${svc}` })));
+      }
+      for (const note of auto.notes) {
+        lines.append(el("div", { class: "auto-line warn" }, icon("mdi:alert-outline"), el("span", { text: note })));
+      }
+      const actions = el("div", { class: "auto-actions" });
+      if (auto.id) {
+        actions.append(el("button", { class: "link", onclick: () => {
+          history.pushState(null, "", `/config/automation/edit/${auto.id}`);
+          window.dispatchEvent(new CustomEvent("location-changed"));
+        } }, icon("mdi:open-in-new"), el("span", { text: "Open" })));
+      }
+      actions.append(el("div", { class: "grow" }));
+      if (auto.converted) {
+        actions.append(el("button", { class: "btn small ghost-dark", disabled: busy, onclick: () => this._convert(auto, true) },
+          icon("mdi:undo"), el("span", { text: busy ? "Working…" : "Undo" })));
+      } else if (auto.editable) {
+        const select = el("select", { class: "select", title: "Priority" });
+        for (const p of ["info", "normal", "urgent", "critical"]) {
+          const opt = el("option", { value: p, text: PRIORITY[p].word });
+          if ((this._autoPrio[auto.entity_id] || auto.priority) === p) opt.selected = true;
+          select.append(opt);
+        }
+        select.addEventListener("change", () => { this._autoPrio[auto.entity_id] = select.value; });
+        actions.append(select, el("button", { class: "btn small", disabled: busy, onclick: () => this._convert(auto) },
+          icon("mdi:auto-fix"), el("span", { text: busy ? "Working…" : "Convert" })));
+      }
+      wrap.append(el("div", { class: `card auto ${auto.converted ? "done" : ""}` },
+        el("div", { class: "auto-head" },
+          el("div", { class: "rule-icon", style: `--c:${(PRIORITY[auto.priority] || PRIORITY.normal).colour}` },
+            icon(auto.converted ? "mdi:check-bold" : "mdi:robot-outline")),
+          el("div", { class: "item-text" },
+            el("div", { class: "rule-title", text: auto.name }),
+            el("div", { class: "item-label" }, el("span", { class: `status ${status[1]}`, text: status[0] }),
+              el("span", { text: auto.enabled ? "" : " · turned off" }))),
+          auto.converted ? null : pill(auto.priority)),
+        lines, actions));
+    }
     return wrap;
   }
 
@@ -876,6 +1068,40 @@ const STYLE = `
   .menu-item span { flex:1; }
   .menu-icon { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; background:color-mix(in srgb, var(--accent) 12%, transparent); color:var(--accent); flex:none; }
 
+
+  .muted { opacity:.7; } .mono { font-family:var(--code-font-family, monospace); font-size:12px; }
+  .item-wrap { border-top:1px solid var(--divider-color); }
+  .item-wrap > .item { border-top:none; }
+  .item-more { padding:4px 18px 14px 56px; }
+  .details { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:8px 16px; padding:12px 14px; border-radius:12px; background:var(--secondary-background-color, rgba(127,127,127,.08)); }
+  .detail { display:flex; flex-direction:column; min-width:0; }
+  .detail-k { font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--secondary-text-color); }
+  .detail-v { overflow-wrap:anywhere; }
+  .group-card { padding:0; overflow:hidden; transition:border-color .15s, box-shadow .15s; }
+  .group-card.on { border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+  .group-top { display:flex; gap:14px; align-items:flex-start; padding:16px; cursor:pointer; }
+  .group-top .pick-title { margin-top:0; }
+  .group-bar { display:flex; align-items:center; gap:4px; padding:4px 10px; border-top:1px solid var(--divider-color); }
+  .group-bar .link, .item-more .link { display:inline-flex; align-items:center; gap:6px; }
+  .covers { max-height:340px; overflow-y:auto; border-top:1px solid var(--divider-color); }
+  .cover-row { display:flex; align-items:center; gap:12px; padding:8px 16px; }
+  .cover-row + .cover-row { border-top:1px solid var(--divider-color); }
+  .cover-side { display:flex; flex-direction:column; align-items:flex-end; font-size:12px; color:var(--secondary-text-color); }
+  .cover-state { font-weight:500; color:var(--primary-text-color); }
+  .cat-icon.muted { color:var(--secondary-text-color); background:var(--secondary-background-color, rgba(127,127,127,.12)); }
+  .auto { padding:16px; display:flex; flex-direction:column; gap:12px; }
+  .auto.done { opacity:.8; }
+  .auto-head { display:flex; align-items:center; gap:12px; }
+  .auto-lines { display:flex; flex-direction:column; gap:6px; font-size:14px; }
+  .auto-line { display:flex; align-items:center; gap:8px; } .auto-line ha-icon { --mdc-icon-size:18px; }
+  .auto-line.warn { color:var(--warning-color, #f76b15); }
+  .auto-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .status { font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; }
+  .status.ready { color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); }
+  .status.ok { color:#2f9e44; background:color-mix(in srgb, #2f9e44 14%, transparent); }
+  .status.warn { color:#f76b15; background:color-mix(in srgb, #f76b15 14%, transparent); }
+  .select { font:inherit; font-size:13px; padding:7px 10px; border-radius:999px; border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); }
+  .btn.ghost-dark { background:var(--secondary-background-color, rgba(127,127,127,.15)); color:var(--primary-text-color); }
   @media (max-width:600px) {
     .page { padding:12px 10px 96px; }
     .hero { padding:18px; border-radius:20px; }

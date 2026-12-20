@@ -50,6 +50,7 @@ SEND_SCHEMA = vol.Schema(
             cv.ensure_list, [vol.In(DESTINATIONS)]
         ),
         vol.Optional("tag"): cv.string,
+        vol.Optional("data"): dict,
     }
 )
 
@@ -69,6 +70,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             call.data[CONF_PRIORITY],
             call.data[CONF_DESTINATIONS],
             tag,
+            extra=call.data.get("data"),
         )
         return {"outcome": outcome, "targets": engine.history[0]["targets"]}
 

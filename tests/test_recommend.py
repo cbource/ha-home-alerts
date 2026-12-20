@@ -178,3 +178,36 @@ async def test_overview_shape(hass: HomeAssistant, make_entry, hass_ws_client) -
     assert result["rules"][0]["watched"] == 1
     assert len(result["stats"]["days"]) == 14
     assert {"active", "history", "held", "digest", "quiet"} <= result.keys()
+
+
+async def test_details_and_dismiss(hass: HomeAssistant, make_entry, hass_ws_client) -> None:
+    from custom_components.home_alerts.panel import ws_dismiss
+
+    ids = _home(hass)
+    hass.states.async_set(ids["battery"], "54", {"unit_of_measurement": "%"})
+    entry = await make_entry([])
+    recs = async_recommendations(hass, entry)
+    water = next(
+        i for c in recs["categories"] for i in c["items"] if i["entity_id"] == ids["water"]
+    )
+    assert water["details"]["device"] == "Kitchen leak"
+    assert water["details"]["integration"] == "test"
+    assert water["when"] == "is on"
+    battery = next(g for g in recs["groups"] if g["key"] == "group:battery")
+    assert battery["entities"][0]["state"] == "54 %"
+
+    assert await async_setup_component(hass, "websocket_api", {})
+    websocket_api.async_register_command(hass, ws_dismiss)
+    client = await hass_ws_client(hass)
+    for key in (water["key"], "group:battery"):
+        await client.send_json_auto_id({"type": "home_alerts/dismiss", "key": key})
+        assert (await client.receive_json())["success"]
+    recs = async_recommendations(hass, entry)
+    assert water["key"] not in _keys(recs)
+    assert {d["key"] for d in recs["dismissed"]} == {water["key"], "group:battery"}
+
+    await client.send_json_auto_id(
+        {"type": "home_alerts/dismiss", "key": water["key"], "dismissed": False}
+    )
+    await client.receive_json()
+    assert water["key"] in _keys(async_recommendations(hass, entry))

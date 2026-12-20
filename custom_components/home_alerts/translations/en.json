@@ -297,6 +297,10 @@
         "tag": {
           "name": "Tag",
           "description": "Same tag replaces the previous notification."
+        },
+        "data": {
+          "name": "Phone extras",
+          "description": "Extra Companion app data for phones: actions (buttons), url, image, entity_id. Priority sets the push level."
         }
       }
     },

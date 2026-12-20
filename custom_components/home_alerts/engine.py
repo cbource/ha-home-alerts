@@ -133,6 +133,9 @@ class AlertEngine:
         self.held: list[dict[str, Any]] = []
         self.history: list[dict[str, Any]] = []
         self._store: Store[list[dict[str, Any]]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.history")
+        # Dismissed recommendations and original copies of converted automations.
+        self.prefs: dict[str, Any] = {"dismissed": [], "converted": {}}
+        self._prefs_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.prefs")
         self._unsubs: list[Callable[[], None]] = []
 
     # ---- lifecycle -------------------------------------------------------
@@ -142,6 +145,14 @@ class AlertEngine:
         saved = await self._store.async_load()
         if isinstance(saved, list):
             self.history = saved[:HISTORY_SIZE]
+        prefs = await self._prefs_store.async_load()
+        if isinstance(prefs, dict):
+            self.prefs.update(prefs)
+
+    @callback
+    def async_save_prefs(self) -> None:
+        """Save dismissed recommendations and converted automations."""
+        self._prefs_store.async_delay_save(lambda: self.prefs, 1)
 
     @callback
     def async_start(self) -> None:
@@ -318,6 +329,7 @@ class AlertEngine:
         tag: str,
         rule_id: str = "",
         on_sent: CheckState | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> str:
         """Send now, put in the daily summary, or hold until quiet hours end."""
         if self.digest_time and priority == "info":
@@ -344,11 +356,14 @@ class AlertEngine:
                     "destinations": destinations,
                     "tag": tag,
                     "rule_id": rule_id,
+                    "extra": extra,
                 }
             )
             self._record(rule_id, title, message, "held", [], priority)
             return "held"
-        sent, fallback = await self.router.async_route(destinations, title, message, priority, tag)
+        sent, fallback = await self.router.async_route(
+            destinations, title, message, priority, tag, extra
+        )
         if on_sent is not None:
             on_sent.sent_to = sent
             on_sent.last_delivery = (title, message, priority, destinations)
@@ -493,7 +508,12 @@ class AlertEngine:
         for item in held:
             cs = self.checks.get(item["tag"])
             sent, _ = await self.router.async_route(
-                item["destinations"], item["title"], item["message"], item["priority"], item["tag"]
+                item["destinations"],
+                item["title"],
+                item["message"],
+                item["priority"],
+                item["tag"],
+                item.get("extra"),
             )
             if cs is not None:
                 cs.sent_to = sent

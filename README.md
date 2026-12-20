@@ -14,9 +14,11 @@ Home Assistant integration that turns the devices you already have into useful n
 - **Critical alerts repeat** every few minutes until you tap **Got it** on the phone (or the problem goes away). `home_alerts.acknowledge` stops them too.
 - **Daily summary.** Pick a time and Info alerts are collected into one notification instead of arriving one by one.
 - **Home Assistant repairs** can be forwarded as notifications (off by default) and disappear when the repair is gone.
+- **Phone extras** on `home_alerts.send`: `data` passes Companion app extras (action buttons, url, image) to phones.
 - **Alerts page** in the sidebar (admins), in four tabs:
   - **Now**: what needs attention, with acknowledge.
-  - **Recommended**: every alert worth having for your devices, by category (safety, security, doors and windows, devices, air, updates), plus whole-home battery and offline rules. Important ones are pre-ticked; pick what you want and install them in one go. Each category becomes one rule you can tune later.
+  - **Recommended**: every alert worth having for your devices, by category (safety, security, doors and windows, devices, air, updates), plus whole-home battery and offline rules. Important ones are pre-ticked; pick what you want and install them in one go. Each category becomes one rule you can tune later. Open any item to see the exact device, sensor, area and current reading (whole-home rules list every entity they cover). Dismiss what you don't want; dismissed items can be restored.
+  - **Automations**: finds automations that notify your phones or PC directly and converts them in one click. Only those notification steps are swapped for one `home_alerts.send` (priority taken from the iOS interruption level, buttons/links/tags kept); triggers, conditions, speakers, TV overlays and notifications to other people stay as they are. Each conversion can be undone.
   - **Rules**: cards with on/off switches, priority and destinations. **Add rule** and **Edit** open the rule wizard in a popup on the page; the edit popup can also delete the rule.
   - **Activity**: a 14-day chart and a timeline. History is kept across restarts (last 500).
 - **`home_alerts.send` action** so existing automations use the same routing.
