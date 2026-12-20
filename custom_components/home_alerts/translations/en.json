@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Where notifications go",
-        "description": "Pick the phones (Companion app) and optionally the PC agent (go-hass-agent shows up as mobile_app_<pc name>).",
+        "description": "Pick the phones (Companion app) and optionally the PC agent (go-hass-agent shows up as mobile_app_ followed by the PC name).",
         "data": {
           "phone_targets": "Phones",
           "pc_target": "PC"
@@ -35,7 +35,7 @@
     "step": {
       "user": {
         "title": "Where notifications go",
-        "description": "Pick the phones (Companion app) and optionally the PC agent (go-hass-agent shows up as mobile_app_<pc name>).",
+        "description": "Pick the phones (Companion app) and optionally the PC agent (go-hass-agent shows up as mobile_app_ followed by the PC name).",
         "data": {
           "phone_targets": "Phones",
           "pc_target": "PC"
