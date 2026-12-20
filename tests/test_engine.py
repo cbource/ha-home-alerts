@@ -466,3 +466,10 @@ async def test_overview_websocket(hass, make_entry, phone_calls, pc_calls, hass_
     assert result["rules"][0]["switch"].startswith("switch.")
     assert result["active"][0]["entity_id"] == LEAK
     assert result["history"][0]["outcome"] == "sent"
+
+
+async def test_sensor_shows_watched_count_at_start(hass, make_entry, phone_calls, pc_calls):
+    hass.states.async_set(LEAK, "off")
+    await make_entry([rule([check(LEAK), check("binary_sensor.other")])])
+    sensor = next(s for s in hass.states.async_all("sensor"))
+    assert sensor.attributes["watched"] == 2

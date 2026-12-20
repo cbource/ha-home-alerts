@@ -185,6 +185,8 @@ class AlertEngine:
             self._unsubs.append(
                 self.hass.bus.async_listen(ir.EVENT_REPAIRS_ISSUE_REGISTRY_UPDATED, self._on_issue)
             )
+        # Let the sensor show the watched count straight away.
+        async_dispatcher_send(self.hass, SIGNAL_HISTORY.format(self.entry.entry_id))
 
     @callback
     def async_stop(self) -> None:
