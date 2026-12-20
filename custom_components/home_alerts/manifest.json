@@ -2,7 +2,10 @@
   "domain": "home_alerts",
   "name": "Home Alerts",
   "after_dependencies": [
+    "frontend",
+    "http",
     "notify",
+    "panel_custom",
     "persistent_notification"
   ],
   "codeowners": [
@@ -15,5 +18,5 @@
   "issue_tracker": "https://github.com/cbource/ha-home-alerts/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.2.1"
+  "version": "0.3.0"
 }

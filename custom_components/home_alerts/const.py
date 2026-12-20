@@ -13,6 +13,10 @@ CONF_PC_ACTIVE_STATE = "pc_active_state"
 CONF_QUIET_START = "quiet_start"
 CONF_QUIET_END = "quiet_end"
 CONF_QUIET_MIN_PRIORITY = "quiet_min_priority"
+CONF_DIGEST_TIME = "digest_time"
+CONF_REPEAT_CRITICAL = "repeat_critical_minutes"
+CONF_FORWARD_REPAIRS = "forward_repairs"
+CONF_SIDEBAR = "sidebar"
 
 # Rule (subentry) settings.
 CONF_CHECKS = "checks"
@@ -60,4 +64,9 @@ DEFAULT_QUIET_MIN_PRIORITY = "urgent"
 HISTORY_SIZE = 20
 
 SERVICE_SEND = "send"
+SERVICE_ACKNOWLEDGE = "acknowledge"
+ACK_ACTION_PREFIX = "HOME_ALERTS_ACK_"
+DEFAULT_REPEAT_CRITICAL = 5
+MAX_REPEATS = 12
+DIGEST_MAX_LINES = 25
 SIGNAL_HISTORY = f"{DOMAIN}_history_{{}}"

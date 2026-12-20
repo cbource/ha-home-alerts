@@ -1,0 +1,120 @@
+"""The Home Alerts sidebar page and the data it reads."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import voluptuous as vol
+from homeassistant.components import frontend, panel_custom, websocket_api
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.loader import async_get_integration
+
+from .const import CONF_SIDEBAR, DOMAIN, SUBENTRY_RULE
+from .suggest import async_uncovered
+
+URL_PATH = "home-alerts"
+STATIC_URL = f"/{DOMAIN}_static/panel.js"
+_FILE = Path(__file__).parent / "frontend" / "panel.js"
+_STATIC_DONE = f"{DOMAIN}_static_registered"
+_PANEL_DONE = f"{DOMAIN}_panel_registered"
+_WS_DONE = f"{DOMAIN}_ws_registered"
+
+
+async def async_update_panel(hass: HomeAssistant, entry_settings: dict[str, Any] | None) -> None:
+    """Show the page (admin only) when enabled, remove it otherwise."""
+    if "frontend" not in hass.config.components or hass.http is None:
+        return
+    if not hass.data.get(_WS_DONE):
+        websocket_api.async_register_command(hass, ws_overview)
+        hass.data[_WS_DONE] = True
+    wanted = entry_settings is not None and entry_settings.get(CONF_SIDEBAR, True)
+    if not wanted:
+        remove_panel(hass)
+        return
+    if hass.data.get(_PANEL_DONE):
+        return
+    if not hass.data.get(_STATIC_DONE):
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(STATIC_URL, str(_FILE), cache_headers=False)]
+        )
+        hass.data[_STATIC_DONE] = True
+    integration = await async_get_integration(hass, DOMAIN)
+    await panel_custom.async_register_panel(
+        hass,
+        frontend_url_path=URL_PATH,
+        webcomponent_name="home-alerts-panel",
+        sidebar_title="Alerts",
+        sidebar_icon="mdi:bell-badge",
+        module_url=f"{STATIC_URL}?v={integration.version}",
+        require_admin=True,
+        config={},
+    )
+    hass.data[_PANEL_DONE] = True
+
+
+@callback
+def remove_panel(hass: HomeAssistant) -> None:
+    """Remove the page if it is there."""
+    if hass.data.pop(_PANEL_DONE, None):
+        frontend.async_remove_panel(hass, URL_PATH)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "home_alerts/overview"})
+@websocket_api.async_response
+async def ws_overview(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Everything the sidebar page shows."""
+    entries = hass.config_entries.async_loaded_entries(DOMAIN)
+    if not entries:
+        connection.send_result(msg["id"], {"loaded": False})
+        return
+    entry = entries[0]
+    engine = entry.runtime_data
+    registry = er.async_get(hass)
+    rules = []
+    for sid, sub in entry.subentries.items():
+        if sub.subentry_type != SUBENTRY_RULE:
+            continue
+        switch = registry.async_get_entity_id("switch", DOMAIN, f"{sid}_enabled")
+        rules.append(
+            {
+                "id": sid,
+                "title": sub.title,
+                "enabled": engine.enabled.get(sid, True),
+                "switch": switch,
+                "watched": engine.sizes.get(sid, 0),
+                "group": bool(sub.data.get("group")),
+                "priority": sub.data.get("priority", "normal"),
+                "destinations": sub.data.get("destinations", []),
+            }
+        )
+    uncovered = async_uncovered(hass, entry)
+    connection.send_result(
+        msg["id"],
+        {
+            "loaded": True,
+            "entry_id": entry.entry_id,
+            "pc_in_use": engine.router.pc_in_use(),
+            "rules": sorted(rules, key=lambda r: r["title"].lower()),
+            "active": engine.active_alerts(),
+            "history": engine.history,
+            "held": len(engine.held),
+            "digest": len(engine.digest),
+            "digest_time": engine.digest_time.strftime("%H:%M") if engine.digest_time else None,
+            "uncovered": [
+                {
+                    "name": s.name,
+                    "entity_id": s.entity_id,
+                    "label": s.template.label,
+                    "priority": s.priority,
+                }
+                for s in uncovered[:50]
+            ],
+            "uncovered_total": len(uncovered),
+        },
+    )

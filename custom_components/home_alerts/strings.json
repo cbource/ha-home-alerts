@@ -18,12 +18,19 @@
         }
       },
       "quiet": {
-        "title": "Quiet hours",
-        "description": "During quiet hours, alerts below the chosen priority wait until quiet hours end (and are dropped if they stop being true). Leave the times empty for no quiet hours.",
+        "title": "Quiet hours and extras",
+        "description": "During quiet hours, alerts below the chosen priority wait until quiet hours end (dropped if they stop being true). With a daily summary time, Info alerts are collected and sent once a day instead. Leave times empty to turn these off.",
         "data": {
           "quiet_start": "Start",
           "quiet_end": "End",
-          "quiet_min_priority": "Lowest priority that still gets through"
+          "quiet_min_priority": "Lowest priority that still gets through",
+          "digest_time": "Daily summary time (Info alerts)",
+          "repeat_critical_minutes": "Repeat Critical alerts every (minutes, 0 = never)",
+          "forward_repairs": "Also tell me about new Home Assistant repairs",
+          "sidebar": "Show the Alerts page in the sidebar (admins)"
+        },
+        "data_description": {
+          "repeat_critical_minutes": "Repeats until you tap 'Got it' on the phone, the problem goes away, or 12 repeats."
         }
       }
     },
@@ -50,12 +57,19 @@
         }
       },
       "quiet": {
-        "title": "Quiet hours",
-        "description": "During quiet hours, alerts below the chosen priority wait until quiet hours end (and are dropped if they stop being true). Leave the times empty for no quiet hours.",
+        "title": "Quiet hours and extras",
+        "description": "During quiet hours, alerts below the chosen priority wait until quiet hours end (dropped if they stop being true). With a daily summary time, Info alerts are collected and sent once a day instead. Leave times empty to turn these off.",
         "data": {
           "quiet_start": "Start",
           "quiet_end": "End",
-          "quiet_min_priority": "Lowest priority that still gets through"
+          "quiet_min_priority": "Lowest priority that still gets through",
+          "digest_time": "Daily summary time (Info alerts)",
+          "repeat_critical_minutes": "Repeat Critical alerts every (minutes, 0 = never)",
+          "forward_repairs": "Also tell me about new Home Assistant repairs",
+          "sidebar": "Show the Alerts page in the sidebar (admins)"
+        },
+        "data_description": {
+          "repeat_critical_minutes": "Repeats until you tap 'Got it' on the phone, the problem goes away, or 12 repeats."
         }
       }
     }
@@ -283,6 +297,16 @@
         "tag": {
           "name": "Tag",
           "description": "Same tag replaces the previous notification."
+        }
+      }
+    },
+    "acknowledge": {
+      "name": "Acknowledge alerts",
+      "description": "Stop repeating critical alerts.",
+      "fields": {
+        "tag": {
+          "name": "Tag",
+          "description": "Only this alert. Leave empty for all."
         }
       }
     }

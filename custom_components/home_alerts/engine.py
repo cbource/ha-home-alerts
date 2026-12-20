@@ -10,35 +10,44 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_state_change_event,
     async_track_time_change,
 )
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
 
 from .conditions import is_met, is_new_event
 from .const import (
+    ACK_ACTION_PREFIX,
     COND_EVENT,
     CONF_CHECKS,
     CONF_CLEAR,
     CONF_CONDITION,
     CONF_COOLDOWN,
     CONF_DESTINATIONS,
+    CONF_DIGEST_TIME,
     CONF_ENTITY_ID,
     CONF_FOR_MINUTES,
+    CONF_FORWARD_REPAIRS,
     CONF_GROUP,
     CONF_MESSAGE,
     CONF_PRIORITY,
     CONF_QUIET_END,
     CONF_QUIET_MIN_PRIORITY,
     CONF_QUIET_START,
+    CONF_REPEAT_CRITICAL,
     CONF_TITLE,
     DEFAULT_COOLDOWN,
     DEFAULT_QUIET_MIN_PRIORITY,
+    DEFAULT_REPEAT_CRITICAL,
     DEST_SMART,
+    DIGEST_MAX_LINES,
     HISTORY_SIZE,
+    MAX_REPEATS,
     PRIORITY_RANK,
     SIGNAL_HISTORY,
     SUBENTRY_RULE,
@@ -61,6 +70,15 @@ class CheckState:
     pending: CALLBACK_TYPE | None = None
     last_sent: datetime | None = None
     sent_to: list[str] = field(default_factory=list)
+    acked: bool = False
+    repeats: int = 0
+    repeat_cancel: CALLBACK_TYPE | None = None
+    last_delivery: tuple[str, str, str, list[str]] | None = None
+
+    def stop_repeat(self) -> None:
+        if self.repeat_cancel:
+            self.repeat_cancel()
+            self.repeat_cancel = None
 
     @property
     def tag(self) -> str:
@@ -95,6 +113,11 @@ class AlertEngine:
         self.quiet_start = _parse_time(settings.get(CONF_QUIET_START))
         self.quiet_end = _parse_time(settings.get(CONF_QUIET_END))
         self.quiet_min = settings.get(CONF_QUIET_MIN_PRIORITY) or DEFAULT_QUIET_MIN_PRIORITY
+        self.digest_time = _parse_time(settings.get(CONF_DIGEST_TIME))
+        self.repeat_minutes = int(settings.get(CONF_REPEAT_CRITICAL, DEFAULT_REPEAT_CRITICAL) or 0)
+        self.forward_repairs = bool(settings.get(CONF_FORWARD_REPAIRS))
+        self.digest: list[dict[str, Any]] = []
+        self.repair_sent: dict[str, list[str]] = {}
         self.rules: dict[str, dict[str, Any]] = {
             sid: dict(sub.data)
             for sid, sub in entry.subentries.items()
@@ -145,6 +168,23 @@ class AlertEngine:
                     second=self.quiet_end.second,
                 )
             )
+        if self.digest_time:
+            self._unsubs.append(
+                async_track_time_change(
+                    self.hass,
+                    self.async_send_digest,
+                    hour=self.digest_time.hour,
+                    minute=self.digest_time.minute,
+                    second=self.digest_time.second,
+                )
+            )
+        self._unsubs.append(
+            self.hass.bus.async_listen("mobile_app_notification_action", self._on_action)
+        )
+        if self.forward_repairs:
+            self._unsubs.append(
+                self.hass.bus.async_listen(ir.EVENT_REPAIRS_ISSUE_REGISTRY_UPDATED, self._on_issue)
+            )
 
     @callback
     def async_stop(self) -> None:
@@ -156,6 +196,7 @@ class AlertEngine:
             if cs.pending:
                 cs.pending()
                 cs.pending = None
+            cs.stop_repeat()
 
     @callback
     def set_enabled(self, rule_id: str, enabled: bool) -> None:
@@ -197,6 +238,9 @@ class AlertEngine:
                     cs.pending = None
                 if cs.active:
                     cs.active = False
+                    cs.stop_repeat()
+                    cs.acked = False
+                    cs.repeats = 0
                     self._drop_held(cs.tag)
                     if self.rules[cs.rule_id].get(CONF_CLEAR, True) and cs.sent_to:
                         targets, cs.sent_to = cs.sent_to, []
@@ -263,7 +307,19 @@ class AlertEngine:
         rule_id: str = "",
         on_sent: CheckState | None = None,
     ) -> str:
-        """Send now, or hold until quiet hours end. Returns the outcome."""
+        """Send now, put in the daily summary, or hold until quiet hours end."""
+        if self.digest_time and priority == "info":
+            self.digest = [d for d in self.digest if d["tag"] != tag]
+            self.digest.append(
+                {
+                    "time": dt_util.now().strftime("%H:%M"),
+                    "title": title,
+                    "message": message,
+                    "tag": tag,
+                }
+            )
+            self._record(rule_id, title, message, "digest", [])
+            return "digest"
         if self._quiet_now() and PRIORITY_RANK.get(priority, 1) < PRIORITY_RANK.get(
             self.quiet_min, 2
         ):
@@ -283,12 +339,141 @@ class AlertEngine:
         sent, fallback = await self.router.async_route(destinations, title, message, priority, tag)
         if on_sent is not None:
             on_sent.sent_to = sent
+            on_sent.last_delivery = (title, message, priority, destinations)
+            if priority == "critical" and sent:
+                self._schedule_repeat(on_sent)
         outcome = ("sent_fallback" if fallback else "sent") if sent else "no_target"
         self._record(rule_id, title, message, outcome, sent)
         return outcome
 
     def _drop_held(self, tag: str) -> None:
         self.held = [h for h in self.held if h["tag"] != tag]
+        self.digest = [d for d in self.digest if d["tag"] != tag]
+
+    # ---- daily summary -----------------------------------------------------
+
+    async def async_send_digest(self, _now: datetime | None = None) -> str:
+        """Send the collected info alerts as one notification."""
+        items, self.digest = self.digest, []
+        if not items:
+            return "empty"
+        lines = [f"{i['time']} {i['title']}: {i['message']}" for i in items[:DIGEST_MAX_LINES]]
+        if len(items) > DIGEST_MAX_LINES:
+            lines.append(f"…and {len(items) - DIGEST_MAX_LINES} more")
+        title = f"Daily summary ({len(items)})"
+        sent, _ = await self.router.async_route(
+            [DEST_SMART], title, "\n".join(lines), "info", "digest"
+        )
+        self._record("", title, f"{len(items)} alerts", "sent" if sent else "no_target", sent)
+        return "sent"
+
+    # ---- critical: repeat until acknowledged --------------------------------
+
+    def _schedule_repeat(self, cs: CheckState) -> None:
+        cs.stop_repeat()
+        if self.repeat_minutes <= 0 or cs.acked or cs.repeats >= MAX_REPEATS:
+            return
+
+        @callback
+        def _again(_now: datetime) -> None:
+            cs.repeat_cancel = None
+            if not cs.active or cs.acked or cs.last_delivery is None:
+                return
+            cs.repeats += 1
+            self.hass.async_create_task(self._async_repeat(cs))
+
+        cs.repeat_cancel = async_call_later(
+            self.hass, timedelta(minutes=self.repeat_minutes), _again
+        )
+
+    async def _async_repeat(self, cs: CheckState) -> None:
+        assert cs.last_delivery is not None
+        title, message, priority, destinations = cs.last_delivery
+        sent, _ = await self.router.async_route(destinations, title, message, priority, cs.tag)
+        cs.sent_to = sorted(set(cs.sent_to) | set(sent))
+        self._record(cs.rule_id, title, message, f"repeat {cs.repeats}", sent)
+        self._schedule_repeat(cs)
+
+    @callback
+    def acknowledge(self, tag: str | None = None) -> int:
+        """Stop repeating one alert (by tag) or all. Returns how many were stopped."""
+        count = 0
+        for cs in self.checks.values():
+            if (tag is None or cs.tag == tag) and cs.active and not cs.acked:
+                cs.acked = True
+                cs.stop_repeat()
+                count += 1
+        if count:
+            self._record("", "Acknowledged", tag or "all", "acknowledged", [])
+        return count
+
+    @callback
+    def _on_action(self, event: Event) -> None:
+        action = str(event.data.get("action") or "")
+        if action.startswith(ACK_ACTION_PREFIX):
+            self.acknowledge(action.removeprefix(ACK_ACTION_PREFIX))
+
+    def active_alerts(self) -> list[dict[str, Any]]:
+        """Alerts that are currently true, for the sidebar page."""
+        return [
+            {
+                "tag": cs.tag,
+                "rule": self.titles.get(cs.rule_id, cs.rule_id),
+                "entity_id": cs.check[CONF_ENTITY_ID],
+                "name": entity_name(self.hass, cs.check[CONF_ENTITY_ID]),
+                "priority": cs.check.get(CONF_PRIORITY)
+                or self.rules[cs.rule_id].get(CONF_PRIORITY, "normal"),
+                "acked": cs.acked,
+                "notified": bool(cs.sent_to),
+            }
+            for cs in self.checks.values()
+            if cs.active
+        ]
+
+    # ---- Home Assistant repairs ------------------------------------------------
+
+    async def _on_issue(self, event: Event) -> None:
+        action, domain, issue_id = (
+            event.data.get("action"),
+            event.data.get("domain"),
+            event.data.get("issue_id"),
+        )
+        tag = f"repair_{domain}_{issue_id}"
+        if action == "remove":
+            targets = self.repair_sent.pop(tag, [])
+            if targets:
+                await self.router.async_clear(targets, tag)
+            return
+        if action != "create":
+            return
+        issue = ir.async_get(self.hass).async_get_issue(domain, issue_id)
+        if issue is None or issue.dismissed_version:
+            return
+        title = await self._issue_title(issue)
+        priority = {"critical": "urgent", "error": "normal"}.get(str(issue.severity), "info")
+        sent, _ = await self.router.async_route(
+            [DEST_SMART], "Home Assistant repair", title, priority, tag
+        )
+        self.repair_sent[tag] = sent
+        self._record("", "Home Assistant repair", title, "sent" if sent else "no_target", sent)
+
+    async def _issue_title(self, issue: ir.IssueEntry) -> str:
+        domain = getattr(issue, "translation_domain", None) or issue.domain
+        fallback = f"{issue.domain}: {issue.translation_key or issue.issue_id}"
+        if not issue.translation_key:
+            return fallback
+        try:
+            strings = await async_get_translations(
+                self.hass, self.hass.config.language, "issues", [domain]
+            )
+        except Exception:  # noqa: BLE001 - translations are best effort
+            return fallback
+        text = strings.get(f"component.{domain}.issues.{issue.translation_key}.title")
+        if not text:
+            return fallback
+        for key, value in (issue.translation_placeholders or {}).items():
+            text = text.replace("{" + key + "}", str(value))
+        return text
 
     async def _flush_held(self, _now: datetime | None = None) -> None:
         """Quiet hours are over: send what was held (still-true alerts only)."""

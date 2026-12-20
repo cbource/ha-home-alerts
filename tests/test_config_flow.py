@@ -34,9 +34,19 @@ async def test_setup_flow_guesses_pc_entity(hass: HomeAssistant, phone_calls, pc
     assert result["step_id"] == "quiet"
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {"quiet_start": "23:00:00", "quiet_end": "07:00:00", "quiet_min_priority": "urgent"},
+        {
+            "quiet_start": "23:00:00",
+            "quiet_end": "07:00:00",
+            "quiet_min_priority": "urgent",
+            "digest_time": "18:00:00",
+            "repeat_critical_minutes": 10,
+            "forward_repairs": True,
+            "sidebar": True,
+        },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["repeat_critical_minutes"] == 10
+    assert result["data"]["digest_time"] == "18:00:00"
     assert result["data"]["pc_target"] == PC
     assert result["data"]["quiet_end"] == "07:00:00"
 

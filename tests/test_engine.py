@@ -338,3 +338,131 @@ async def test_already_offline_at_startup_is_not_reported(hass, make_entry, phon
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=62))
     await hass.async_block_till_done()
     assert len(phone_calls) == 1
+
+
+async def test_daily_summary_collects_info(hass, make_entry, phone_calls, pc_calls) -> None:
+    hass.states.async_set(LEAK, "off", {"friendly_name": "Leak"})
+    entry = await make_entry([rule([check(LEAK)], priority="info")], digest_time="18:00:00")
+    hass.states.async_set(LEAK, "on", {"friendly_name": "Leak"})
+    await hass.async_block_till_done()
+    assert not phone_calls
+    engine = entry.runtime_data
+    assert len(engine.digest) == 1 and engine.history[0]["outcome"] == "digest"
+    assert await engine.async_send_digest() == "sent"
+    assert phone_calls[0].data["title"] == "Daily summary (1)"
+    assert "Leak: water" in phone_calls[0].data["message"]
+    assert await engine.async_send_digest() == "empty"
+
+
+async def test_summary_drops_resolved_items(hass, make_entry, phone_calls, pc_calls) -> None:
+    hass.states.async_set(LEAK, "off")
+    entry = await make_entry([rule([check(LEAK)], priority="info")], digest_time="18:00:00")
+    hass.states.async_set(LEAK, "on")
+    await hass.async_block_till_done()
+    hass.states.async_set(LEAK, "off")
+    await hass.async_block_till_done()
+    assert entry.runtime_data.digest == []
+
+
+async def test_critical_repeats_until_acknowledged(hass, make_entry, phone_calls, pc_calls):
+    hass.states.async_set(PC_LOCK, "off")
+    hass.states.async_set(LEAK, "off")
+    entry = await make_entry([rule([check(LEAK)], priority="critical")], repeat_critical_minutes=5)
+    hass.states.async_set(LEAK, "on")
+    await hass.async_block_till_done()
+    first = phone_calls[0].data["data"]
+    assert first["actions"][0]["action"] == f"HOME_ALERTS_ACK_{first['tag']}"
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=6))
+    await hass.async_block_till_done()
+    assert len(phone_calls) == 2
+    assert entry.runtime_data.history[0]["outcome"] == "repeat 1"
+    # Tap "Got it" on the phone.
+    hass.bus.async_fire("mobile_app_notification_action", {"action": first["actions"][0]["action"]})
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=20))
+    await hass.async_block_till_done()
+    assert len(phone_calls) == 2
+    assert entry.runtime_data.active_alerts()[0]["acked"] is True
+
+
+async def test_critical_repeat_stops_when_resolved_and_ack_service(
+    hass, make_entry, phone_calls, pc_calls
+):
+    hass.states.async_set(PC_LOCK, "off")
+    hass.states.async_set(LEAK, "off")
+    await make_entry([rule([check(LEAK)], priority="critical")])
+    hass.states.async_set(LEAK, "on")
+    await hass.async_block_till_done()
+    result = await hass.services.async_call(
+        DOMAIN, "acknowledge", {}, blocking=True, return_response=True
+    )
+    assert result == {"acknowledged": 1}
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=6))
+    await hass.async_block_till_done()
+    assert len([c for c in phone_calls if c.data["message"] != "clear_notification"]) == 1
+
+
+async def test_repeat_off(hass, make_entry, phone_calls, pc_calls) -> None:
+    hass.states.async_set(PC_LOCK, "off")
+    hass.states.async_set(LEAK, "off")
+    await make_entry([rule([check(LEAK)], priority="critical")], repeat_critical_minutes=0)
+    hass.states.async_set(LEAK, "on")
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=30))
+    await hass.async_block_till_done()
+    assert len(phone_calls) == 1
+
+
+async def test_repairs_forwarded_and_cleared(hass, make_entry, phone_calls, pc_calls) -> None:
+    from homeassistant.helpers import issue_registry as ir
+
+    hass.states.async_set(PC_LOCK, "off")
+    await make_entry([], forward_repairs=True)
+    ir.async_create_issue(
+        hass,
+        "test",
+        "broken",
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="broken",
+    )
+    await hass.async_block_till_done()
+    assert phone_calls[0].data["title"] == "Home Assistant repair"
+    assert phone_calls[0].data["message"] == "test: broken"
+    ir.async_delete_issue(hass, "test", "broken")
+    await hass.async_block_till_done()
+    assert phone_calls[1].data["message"] == "clear_notification"
+
+
+async def test_repairs_off_by_default(hass, make_entry, phone_calls, pc_calls) -> None:
+    from homeassistant.helpers import issue_registry as ir
+
+    await make_entry([])
+    ir.async_create_issue(
+        hass, "test", "x", is_fixable=False, severity=ir.IssueSeverity.ERROR, translation_key="x"
+    )
+    await hass.async_block_till_done()
+    assert not phone_calls
+
+
+async def test_overview_websocket(hass, make_entry, phone_calls, pc_calls, hass_ws_client):
+    from homeassistant.components import websocket_api
+    from homeassistant.setup import async_setup_component
+
+    from custom_components.home_alerts.panel import ws_overview
+
+    assert await async_setup_component(hass, "websocket_api", {})
+    websocket_api.async_register_command(hass, ws_overview)
+    hass.states.async_set(LEAK, "off")
+    await make_entry([rule([check(LEAK)], priority="normal")])
+    hass.states.async_set(LEAK, "on")
+    await hass.async_block_till_done()
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "home_alerts/overview"})
+    msg = await client.receive_json()
+    assert msg["success"]
+    result = msg["result"]
+    assert result["loaded"] and result["rules"][0]["watched"] == 1
+    assert result["rules"][0]["switch"].startswith("switch.")
+    assert result["active"][0]["entity_id"] == LEAK
+    assert result["history"][0]["outcome"] == "sent"

@@ -7,6 +7,7 @@ from typing import Any
 
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
@@ -274,3 +275,22 @@ def async_suggest(hass: HomeAssistant, device_id: str, show_all: bool = False) -
     order = {"critical": 0, "urgent": 1, "normal": 2, "info": 3}
     suggestions.sort(key=lambda s: (order[s.priority], s.name))
     return suggestions
+
+
+def async_uncovered(hass: HomeAssistant, entry: Any) -> list[Suggestion]:
+    """Critical and urgent suggestions across the home that no rule covers yet."""
+    covered: set[tuple[str, str, str]] = set()
+    for sub in entry.subentries.values():
+        for check in sub.data.get("checks", []):
+            covered.add((check[CONF_ENTITY_ID], check[CONF_CONDITION], str(check.get(CONF_VALUE))))
+    found: list[Suggestion] = []
+    for device in dr.async_get(hass).devices.values():
+        if device.disabled_by or device.entry_type is not None:
+            continue
+        for sug in async_suggest(hass, device.id):
+            key = (sug.entity_id, sug.check[CONF_CONDITION], str(sug.check[CONF_VALUE]))
+            if sug.priority in ("critical", "urgent") and key not in covered:
+                found.append(sug)
+    order = {"critical": 0, "urgent": 1}
+    found.sort(key=lambda s: (order[s.priority], s.name))
+    return found

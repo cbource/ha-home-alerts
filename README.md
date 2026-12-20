@@ -11,6 +11,10 @@ Home Assistant integration that turns the devices you already have into useful n
 - **One rule for many devices.** "Any battery below 20 %" or "any device offline for 30 minutes", optionally limited to areas or labels, skipping devices labelled `intentionally_offline`. New devices are picked up automatically.
 - **Scan my home.** Lists every critical or urgent alert (leak, smoke, gas, lock jammed, doorbell…) that no rule covers yet, and adds the ones you keep as one rule.
 - **Edit later.** Change an alert's value, timing, message or priority, or remove it; each alert keeps its own priority.
+- **Critical alerts repeat** every few minutes until you tap **Got it** on the phone (or the problem goes away). `home_alerts.acknowledge` stops them too.
+- **Daily summary.** Pick a time and Info alerts are collected into one notification instead of arriving one by one.
+- **Home Assistant repairs** can be forwarded as notifications (off by default) and disappear when the repair is gone.
+- **Alerts page** in the sidebar (admins): what needs attention now, important alerts not set up yet, rules with on/off switches, and recent history.
 - **`home_alerts.send` action** so existing automations use the same routing.
 - One switch per rule to mute it, and a "Last alert" sensor with the last 20 alerts.
 

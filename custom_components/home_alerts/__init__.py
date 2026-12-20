@@ -30,9 +30,11 @@ from .const import (
     DESTINATIONS,
     DOMAIN,
     PRIORITIES,
+    SERVICE_ACKNOWLEDGE,
     SERVICE_SEND,
 )
 from .engine import AlertEngine
+from .panel import async_update_panel, remove_panel
 
 PLATFORMS = [Platform.SENSOR, Platform.SWITCH]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -73,6 +75,20 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.services.async_register(
         DOMAIN, SERVICE_SEND, _send, SEND_SCHEMA, supports_response=SupportsResponse.OPTIONAL
     )
+
+    async def _ack(call: ServiceCall) -> ServiceResponse:
+        stopped = 0
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+            stopped += entry.runtime_data.acknowledge(call.data.get("tag"))
+        return {"acknowledged": stopped}
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_ACKNOWLEDGE,
+        _ack,
+        vol.Schema({vol.Optional("tag"): cv.string}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     return True
 
 
@@ -82,6 +98,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeAlertsConfigEntry) -
     entry.runtime_data = engine
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     engine.async_start()
+    await async_update_panel(hass, {**entry.data, **entry.options})
     entry.async_on_unload(engine.async_stop)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     if any(rule.get(CONF_GROUP) for rule in engine.rules.values()):
@@ -129,4 +146,7 @@ async def _async_reload(hass: HomeAssistant, entry: HomeAlertsConfigEntry) -> No
 
 async def async_unload_entry(hass: HomeAssistant, entry: HomeAlertsConfigEntry) -> bool:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        remove_panel(hass)
+    return unloaded

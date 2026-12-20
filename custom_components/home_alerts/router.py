@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import (
+    ACK_ACTION_PREFIX,
     CONF_PC_ACTIVE_ENTITY,
     CONF_PC_ACTIVE_STATE,
     CONF_PC_TARGET,
@@ -110,8 +111,13 @@ class Router:
                 push: dict[str, Any] = {"interruption-level": IOS_LEVEL.get(priority, "active")}
                 if priority == "critical":
                     push["sound"] = {"name": "default", "critical": 1, "volume": 1.0}
+                    data_actions = [{"action": f"{ACK_ACTION_PREFIX}{tag}", "title": "Got it"}]
+                else:
+                    data_actions = None
                 # tag (iOS: apns-collapse-id via "tag") lets a later message replace or clear it.
                 data["data"] = {"tag": tag, "group": "home_alerts", "push": push}
+                if data_actions:
+                    data["data"]["actions"] = data_actions
             if await self._notify(service, data):
                 sent.append(target)
         return sent

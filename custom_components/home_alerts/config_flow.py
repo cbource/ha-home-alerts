@@ -30,8 +30,10 @@ from .const import (
     CONF_CONDITION,
     CONF_COOLDOWN,
     CONF_DESTINATIONS,
+    CONF_DIGEST_TIME,
     CONF_ENTITY_ID,
     CONF_FOR_MINUTES,
+    CONF_FORWARD_REPAIRS,
     CONF_GROUP,
     CONF_MESSAGE,
     CONF_PC_ACTIVE_ENTITY,
@@ -42,10 +44,13 @@ from .const import (
     CONF_QUIET_END,
     CONF_QUIET_MIN_PRIORITY,
     CONF_QUIET_START,
+    CONF_REPEAT_CRITICAL,
+    CONF_SIDEBAR,
     CONF_TITLE,
     CONF_VALUE,
     DEFAULT_COOLDOWN,
     DEFAULT_QUIET_MIN_PRIORITY,
+    DEFAULT_REPEAT_CRITICAL,
     DEST_SMART,
     DESTINATIONS,
     DOMAIN,
@@ -64,7 +69,7 @@ from .group import (
     default_exclude_labels,
     resolve_group,
 )
-from .suggest import Suggestion, async_suggest, entity_name
+from .suggest import Suggestion, async_suggest, async_uncovered, entity_name
 
 SKIP_NOTIFY = {"send_message", "persistent_notification", "notify"}
 
@@ -118,6 +123,10 @@ def _quiet_schema() -> vol.Schema:
             vol.Required(CONF_QUIET_MIN_PRIORITY, default=DEFAULT_QUIET_MIN_PRIORITY): _select(
                 PRIORITIES, key="priority"
             ),
+            vol.Optional(CONF_DIGEST_TIME): selector.TimeSelector(),
+            vol.Required(CONF_REPEAT_CRITICAL, default=DEFAULT_REPEAT_CRITICAL): _minutes(),
+            vol.Required(CONF_FORWARD_REPAIRS, default=False): selector.BooleanSelector(),
+            vol.Required(CONF_SIDEBAR, default=True): selector.BooleanSelector(),
         }
     )
 
@@ -167,10 +176,12 @@ class _SettingsSteps:
 
     async def async_step_quiet(self, user_input: dict[str, Any] | None = None) -> Any:
         if user_input is not None:
-            for key in (CONF_QUIET_START, CONF_QUIET_END):
+            for key in (CONF_QUIET_START, CONF_QUIET_END, CONF_DIGEST_TIME):
                 if not user_input.get(key):
                     self._data.pop(key, None)
             self._data.update(user_input)
+            if CONF_REPEAT_CRITICAL in self._data:
+                self._data[CONF_REPEAT_CRITICAL] = int(self._data[CONF_REPEAT_CRITICAL])
             return self._finish()
         schema = self.add_suggested_values_to_schema(_quiet_schema(), self._data)  # type: ignore[attr-defined]
         return self.async_show_form(step_id="quiet", data_schema=schema)  # type: ignore[attr-defined]
@@ -320,15 +331,6 @@ class RuleFlow(ConfigSubentryFlow):
 
     # -- whole-home scan -------------------------------------------------
 
-    def _covered(self) -> set[tuple[str, str, str]]:
-        covered: set[tuple[str, str, str]] = set()
-        for sub in self._get_entry().subentries.values():
-            for check in sub.data.get(CONF_CHECKS, []):
-                covered.add(
-                    (check[CONF_ENTITY_ID], check[CONF_CONDITION], str(check.get(CONF_VALUE)))
-                )
-        return covered
-
     async def async_step_scan(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -337,21 +339,9 @@ class RuleFlow(ConfigSubentryFlow):
                 return await self.async_step_delivery()
             errors["base"] = "pick_one"
         else:
-            covered = self._covered()
-            found: list[Suggestion] = []
-            for device in dr.async_get(self.hass).devices.values():
-                if device.disabled_by or device.entry_type is not None:
-                    continue
-                for sug in async_suggest(self.hass, device.id):
-                    key = (sug.entity_id, sug.check[CONF_CONDITION], str(sug.check[CONF_VALUE]))
-                    if (
-                        PRIORITY_RANK[sug.priority] >= PRIORITY_RANK["urgent"]
-                        and key not in covered
-                    ):
-                        found.append(sug)
+            found = async_uncovered(self.hass, self._get_entry())
             if not found:
                 return self.async_abort(reason="nothing_to_add")
-            found.sort(key=lambda s: (-PRIORITY_RANK[s.priority], s.name))
             self._suggestions = found[:200]
         return self.async_show_form(
             step_id="scan",

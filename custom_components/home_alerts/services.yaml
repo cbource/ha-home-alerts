@@ -35,3 +35,8 @@ send:
     tag:
       selector:
         text:
+acknowledge:
+  fields:
+    tag:
+      selector:
+        text:
