@@ -11,7 +11,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import HomeAlertsConfigEntry
-from .const import DOMAIN, SIGNAL_HISTORY
+from .const import DOMAIN, SENSOR_HISTORY, SIGNAL_HISTORY
 from .engine import AlertEngine
 
 
@@ -64,7 +64,7 @@ class LastAlertSensor(SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return {
-            "history": self._engine.history,
+            "history": self._engine.history[:SENSOR_HISTORY],
             "held": len(self._engine.held),
             "pc_in_use": self._engine.router.pc_in_use(),
             "watched": sum(self._engine.sizes.values()),

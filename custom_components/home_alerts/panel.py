@@ -13,7 +13,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 
 from .const import CONF_SIDEBAR, DOMAIN, SUBENTRY_RULE
-from .suggest import async_uncovered
+from .recommend import async_install, async_recommendations
 
 URL_PATH = "home-alerts"
 STATIC_URL = f"/{DOMAIN}_static/panel.js"
@@ -29,6 +29,8 @@ async def async_update_panel(hass: HomeAssistant, entry_settings: dict[str, Any]
         return
     if not hass.data.get(_WS_DONE):
         websocket_api.async_register_command(hass, ws_overview)
+        websocket_api.async_register_command(hass, ws_recommendations)
+        websocket_api.async_register_command(hass, ws_install)
         hass.data[_WS_DONE] = True
     wanted = entry_settings is not None and entry_settings.get(CONF_SIDEBAR, True)
     if not wanted:
@@ -93,28 +95,55 @@ async def ws_overview(
                 "destinations": sub.data.get("destinations", []),
             }
         )
-    uncovered = async_uncovered(hass, entry)
     connection.send_result(
         msg["id"],
         {
             "loaded": True,
             "entry_id": entry.entry_id,
             "pc_in_use": engine.router.pc_in_use(),
+            "has_pc": engine.router.pc is not None,
             "rules": sorted(rules, key=lambda r: r["title"].lower()),
             "active": engine.active_alerts(),
-            "history": engine.history,
+            "history": engine.history[:100],
+            "stats": engine.stats(),
             "held": len(engine.held),
             "digest": len(engine.digest),
             "digest_time": engine.digest_time.strftime("%H:%M") if engine.digest_time else None,
-            "uncovered": [
-                {
-                    "name": s.name,
-                    "entity_id": s.entity_id,
-                    "label": s.template.label,
-                    "priority": s.priority,
-                }
-                for s in uncovered[:50]
-            ],
-            "uncovered_total": len(uncovered),
+            "quiet": engine._quiet_now(),
         },
     )
+
+
+def _loaded_entry(hass: HomeAssistant):
+    entries = hass.config_entries.async_loaded_entries(DOMAIN)
+    return entries[0] if entries else None
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "home_alerts/recommendations"})
+@callback
+def ws_recommendations(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Recommended alerts not set up yet, by category."""
+    entry = _loaded_entry(hass)
+    if entry is None:
+        connection.send_error(msg["id"], "not_loaded", "Home Alerts is not set up")
+        return
+    connection.send_result(msg["id"], async_recommendations(hass, entry))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "home_alerts/install", vol.Required("keys"): [str]}
+)
+@callback
+def ws_install(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Add the chosen recommendations as rules."""
+    entry = _loaded_entry(hass)
+    if entry is None:
+        connection.send_error(msg["id"], "not_loaded", "Home Alerts is not set up")
+        return
+    connection.send_result(msg["id"], async_install(hass, entry, msg["keys"]))

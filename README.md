@@ -14,13 +14,17 @@ Home Assistant integration that turns the devices you already have into useful n
 - **Critical alerts repeat** every few minutes until you tap **Got it** on the phone (or the problem goes away). `home_alerts.acknowledge` stops them too.
 - **Daily summary.** Pick a time and Info alerts are collected into one notification instead of arriving one by one.
 - **Home Assistant repairs** can be forwarded as notifications (off by default) and disappear when the repair is gone.
-- **Alerts page** in the sidebar (admins): what needs attention now, important alerts not set up yet, rules with on/off switches, and recent history.
+- **Alerts page** in the sidebar (admins), in four tabs:
+  - **Now**: what needs attention, with acknowledge.
+  - **Recommended**: every alert worth having for your devices, by category (safety, security, doors and windows, devices, air, updates), plus whole-home battery and offline rules. Important ones are pre-ticked; pick what you want and install them in one go. Each category becomes one rule you can tune later.
+  - **Rules**: cards with on/off switches, priority and destinations.
+  - **Activity**: a 14-day chart and a timeline. History is kept across restarts (last 500).
 - **`home_alerts.send` action** so existing automations use the same routing.
 - One switch per rule to mute it, and a "Last alert" sensor with the last 20 alerts.
 
 ## Install
 
-Copy `custom_components/home_alerts` into your `config/custom_components`, restart, then **Settings → Devices & services → Add integration → Home Alerts**. Add rules with **Add alert rule** on the integration page.
+Copy `custom_components/home_alerts` into your `config/custom_components`, restart, then **Settings → Devices & services → Add integration → Home Alerts**. Open **Alerts → Recommended** to add a starter set in one go, or add rules one by one with **Add alert rule** on the integration page.
 
 Requires Home Assistant 2026.10 or later.
 

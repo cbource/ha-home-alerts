@@ -96,6 +96,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeAlertsConfigEntry) -
     """Set up Home Alerts from a config entry."""
     engine = AlertEngine(hass, entry)
     entry.runtime_data = engine
+    await engine.async_load()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     engine.async_start()
     await async_update_panel(hass, {**entry.data, **entry.options})

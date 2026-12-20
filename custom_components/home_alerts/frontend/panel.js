@@ -1,62 +1,101 @@
-// Home Alerts sidebar page: what is wrong now, rules, missing important alerts, history.
+// Home Alerts sidebar page.
+// Tabs: Now, Recommended (install in one go), Rules, Activity.
 // Every piece of text from Home Assistant is inserted with textContent, never as HTML.
-const PRIORITY_COLOUR = {
-  critical: "var(--error-color, #db4437)",
-  urgent: "var(--warning-color, #ff9800)",
-  normal: "var(--primary-color, #03a9f4)",
-  info: "var(--secondary-text-color, #727272)",
+
+const PRIORITY = {
+  critical: { colour: "#e5484d", icon: "mdi:alert-octagon", word: "Critical" },
+  urgent: { colour: "#f76b15", icon: "mdi:alert", word: "Urgent" },
+  normal: { colour: "#3e63dd", icon: "mdi:bell", word: "Normal" },
+  info: { colour: "#8b8d98", icon: "mdi:information-outline", word: "Info" },
 };
-const OUTCOME_WORDS = {
-  sent: "Sent",
-  sent_fallback: "Sent to phone (PC unreachable)",
-  no_target: "Not delivered",
-  held: "Held (quiet hours)",
-  digest: "In daily summary",
-  cooldown: "Skipped (cooldown)",
-  disabled: "Skipped (rule off)",
-  acknowledged: "Acknowledged",
+const DESTINATION = {
+  smart: ["mdi:auto-fix", "Smart"],
+  phone: ["mdi:cellphone", "Phones"],
+  pc: ["mdi:monitor", "PC"],
+  in_app: ["mdi:home-assistant", "In HA"],
 };
+const OUTCOME = {
+  sent: ["mdi:check-circle", "Delivered"],
+  sent_fallback: ["mdi:cellphone-arrow-down", "Sent to phone (PC unreachable)"],
+  no_target: ["mdi:close-circle", "Not delivered"],
+  held: ["mdi:weather-night", "Held for quiet hours"],
+  digest: ["mdi:text-box-outline", "Added to daily summary"],
+  cooldown: ["mdi:timer-sand", "Skipped (cooldown)"],
+  disabled: ["mdi:bell-off", "Skipped (rule off)"],
+  acknowledged: ["mdi:hand-okay", "Acknowledged"],
+};
+const TABS = [
+  ["now", "Now", "mdi:bell-ring-outline"],
+  ["recommended", "Recommended", "mdi:star-four-points-outline"],
+  ["rules", "Rules", "mdi:tune-variant"],
+  ["activity", "Activity", "mdi:chart-timeline-variant"],
+];
+const TARGET_ICON = { phone: "mdi:cellphone", pc: "mdi:monitor", in_app: "mdi:home-assistant" };
 
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
+    if (value === undefined || value === null || value === false) continue;
     if (key === "text") node.textContent = value;
     else if (key === "onclick") node.addEventListener("click", value);
     else if (key === "style") node.style.cssText = value;
-    else node.setAttribute(key, value);
+    else node.setAttribute(key, value === true ? "" : value);
   }
-  for (const child of children) if (child) node.append(child);
+  for (const child of children.flat()) if (child) node.append(child);
   return node;
 }
 
-function when(iso) {
-  const date = new Date(iso);
-  return date.toLocaleString(undefined, {
-    weekday: "short", hour: "2-digit", minute: "2-digit",
-  });
+function icon(name, extra = {}) {
+  const node = document.createElement("ha-icon");
+  node.setAttribute("icon", name);
+  for (const [key, value] of Object.entries(extra)) node.setAttribute(key, value);
+  return node;
 }
 
-function badge(priority) {
-  return el("span", {
-    class: "badge",
-    text: priority,
-    style: `background:${PRIORITY_COLOUR[priority] || PRIORITY_COLOUR.normal}`,
-  });
+function pill(priority) {
+  const p = PRIORITY[priority] || PRIORITY.normal;
+  return el("span", { class: "pill", text: p.word, style: `--c:${p.colour}` });
+}
+
+function timeOf(iso) {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+function dayLabel(iso) {
+  const date = new Date(iso);
+  const today = new Date();
+  const yesterday = new Date(Date.now() - 86400000);
+  if (date.toDateString() === today.toDateString()) return "Today";
+  if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" });
 }
 
 class HomeAlertsPanel extends HTMLElement {
+  constructor() {
+    super();
+    this._tab = "now";
+    this._selected = new Set();
+    this._collapsed = new Set();
+    this._recs = null;
+    this._toast = null;
+  }
+
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
+    if (this._menu) this._menu.hass = hass;
     if (first) this._load();
   }
 
   set narrow(value) {
     this._narrow = value;
+    if (this._menu) this._menu.narrow = value;
   }
 
   connectedCallback() {
-    this._timer = setInterval(() => this._load(), 15000);
+    this._timer = setInterval(() => {
+      if (this._tab !== "recommended" && !document.hidden) this._load();
+    }, 15000);
   }
 
   disconnectedCallback() {
@@ -74,156 +113,584 @@ class HomeAlertsPanel extends HTMLElement {
     this._render();
   }
 
-  async _call(domain, service, data = {}) {
+  async _loadRecs() {
+    this._recs = null;
+    this._render();
     try {
-      await this._hass.callService(domain, service, data);
+      this._recs = await this._hass.callWS({ type: "home_alerts/recommendations" });
+      this._selected = new Set();
+      for (const group of this._recs.groups) if (group.default) this._selected.add(group.key);
+      for (const cat of this._recs.categories) {
+        for (const item of cat.items) if (item.default) this._selected.add(item.key);
+      }
     } catch (err) {
       this._error = err.message || String(err);
     }
-    setTimeout(() => this._load(), 500);
+    this._render();
   }
 
-  _navigate(path) {
+  async _install() {
+    const keys = [...this._selected];
+    if (!keys.length) return;
+    this._installing = true;
+    this._render();
+    try {
+      const result = await this._hass.callWS({ type: "home_alerts/install", keys });
+      this._flash(`Added ${result.rules} rule(s) and ${result.alerts} alert(s)`);
+    } catch (err) {
+      this._error = err.message || String(err);
+    }
+    this._installing = false;
+    setTimeout(() => {
+      this._load();
+      this._loadRecs();
+    }, 1500);
+  }
+
+  async _call(domain, service, data = {}, message = null) {
+    try {
+      await this._hass.callService(domain, service, data);
+      if (message) this._flash(message);
+    } catch (err) {
+      this._error = err.message || String(err);
+    }
+    setTimeout(() => this._load(), 600);
+  }
+
+  _flash(text) {
+    this._toast = text;
+    this._render();
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => {
+      this._toast = null;
+      this._render();
+    }, 3500);
+  }
+
+  _go(path) {
     history.pushState(null, "", path);
     window.dispatchEvent(new CustomEvent("location-changed"));
   }
 
+  _setTab(tab) {
+    this._tab = tab;
+    if (tab === "recommended" && !this._recs) this._loadRecs();
+    this._render();
+    if (this._scroller) this._scroller.scrollTop = 0;
+  }
+
+  // ---------------------------------------------------------------- render
+
   _render() {
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    const scroll = this._scroller ? this._scroller.scrollTop : 0;
     const root = this.shadowRoot;
     root.replaceChildren(el("style", { text: STYLE }));
+
+    const toolbar = el("div", { class: "toolbar" });
+    if (this._narrow) {
+      this._menu = document.createElement("ha-menu-button");
+      this._menu.hass = this._hass;
+      this._menu.narrow = this._narrow;
+      toolbar.append(this._menu);
+    }
+    toolbar.append(el("div", { class: "toolbar-title", text: "Alerts" }));
+
     const page = el("div", { class: "page" });
-    root.append(page);
+    this._scroller = el("div", { class: "scroller" }, page);
+    root.append(el("div", { class: "frame" }, toolbar, this._scroller));
 
-    const header = el("div", { class: "header" },
-      el("h1", { text: "Alerts" }),
-      el("div", { class: "actions" },
-        el("button", {
-          text: "Add rule",
-          onclick: () => this._navigate("/config/integrations/integration/home_alerts"),
-        }),
-        el("button", {
-          class: "secondary",
-          text: "Send test",
-          onclick: () => this._call("home_alerts", "send", {
-            title: "Home Alerts", message: "Test from the Alerts page", priority: "normal",
-          }),
-        }),
-      ),
-    );
-    page.append(header);
-
-    if (this._error) page.append(el("div", { class: "error", text: this._error }));
+    if (this._error) {
+      page.append(el("div", { class: "error" }, icon("mdi:alert-circle"), el("span", { text: this._error })));
+    }
     const data = this._data;
-    if (!data) return;
+    if (!data) {
+      page.append(el("div", { class: "loading", text: "Loading…" }));
+      return;
+    }
     if (!data.loaded) {
-      page.append(el("p", { text: "Home Alerts is not set up yet." }));
+      page.append(el("div", { class: "empty" }, icon("mdi:bell-off-outline"),
+        el("p", { text: "Home Alerts is not set up yet." })));
       return;
     }
 
-    // Status line.
-    const watched = data.rules.reduce((sum, rule) => sum + rule.watched, 0);
-    const status = el("div", { class: "status" },
-      el("span", { text: `Watching ${watched} entities in ${data.rules.length} rules` }),
-      el("span", { text: data.pc_in_use ? "PC in use: alerts go to the PC" : "PC not in use: alerts go to phones" }),
+    page.append(this._hero(data), this._tabs(data));
+    const body = {
+      now: () => this._now(data),
+      recommended: () => this._recommended(),
+      rules: () => this._rules(data),
+      activity: () => this._activity(data),
+    }[this._tab]();
+    page.append(body);
+    if (this._tab === "recommended" && this._recs && this._selected.size) {
+      root.append(this._installBar());
+    }
+    if (this._toast) root.append(el("div", { class: "toast", text: this._toast }));
+    this._scroller.scrollTop = scroll;
+  }
+
+  _hero(data) {
+    const critical = data.active.filter((a) => a.priority === "critical" && !a.acked);
+    const active = data.active.length;
+    let mood = "calm";
+    let headline = "All quiet";
+    let sub = "Nothing needs your attention.";
+    if (critical.length) {
+      mood = "critical";
+      headline = critical.length === 1 ? "Critical alert waiting" : `${critical.length} critical alerts waiting`;
+      sub = critical.map((a) => a.name).join(", ");
+    } else if (active) {
+      mood = "active";
+      headline = active === 1 ? "1 thing needs attention" : `${active} things need attention`;
+      sub = data.active.slice(0, 3).map((a) => a.name).join(", ");
+    }
+
+    let routeIcon = "mdi:cellphone";
+    let route = "Alerts go to your phone";
+    if (data.quiet) {
+      routeIcon = "mdi:weather-night";
+      route = "Quiet hours: only urgent and critical get through";
+    } else if (data.has_pc && data.pc_in_use) {
+      routeIcon = "mdi:monitor";
+      route = "You're at your PC: alerts go there";
+    }
+
+    const today = data.stats.days[data.stats.days.length - 1];
+    const sentToday = today ? today.critical + today.urgent + today.normal + today.info : 0;
+    const watched = data.rules.reduce((sum, r) => sum + r.watched, 0);
+
+    const bell = el("div", { class: `bell ${mood}` }, icon(mood === "calm" ? "mdi:shield-check" : "mdi:bell-ring"));
+    const left = el("div", { class: "hero-text" },
+      el("div", { class: "headline", text: headline }),
+      el("div", { class: "sub", text: sub }),
+      el("div", { class: "route" }, icon(routeIcon), el("span", { text: route })),
     );
-    if (data.held) status.append(el("span", { text: `${data.held} held for quiet hours` }));
-    if (data.digest_time) {
-      status.append(el("span", { text: `${data.digest} in the ${data.digest_time} summary` }));
+    const actions = el("div", { class: "hero-actions" });
+    if (critical.length) {
+      actions.append(el("button", {
+        class: "btn light",
+        onclick: () => this._call("home_alerts", "acknowledge", {}, "Acknowledged"),
+      }, icon("mdi:hand-okay"), el("span", { text: "Acknowledge" })));
     }
-    page.append(status);
+    actions.append(el("button", {
+      class: "btn ghost",
+      onclick: () => this._call("home_alerts", "send", {
+        title: "Home Alerts", message: "Test from the Alerts page", priority: "normal",
+      }, "Test sent"),
+    }, icon("mdi:send"), el("span", { text: "Send test" })));
 
-    // What is wrong right now.
-    const active = el("div", { class: "card" }, el("h2", { text: "Right now" }));
+    const tiles = el("div", { class: "tiles" },
+      this._tile(String(sentToday), "today"),
+      this._tile(String(data.stats.total), "14 days"),
+      this._tile(String(data.rules.length), "rules"),
+      this._tile(String(watched), "watched"),
+    );
+    if (data.held) tiles.append(this._tile(String(data.held), "held"));
+    if (data.digest_time) tiles.append(this._tile(String(data.digest), `for ${data.digest_time}`));
+
+    return el("section", { class: `hero ${mood}` },
+      el("div", { class: "hero-main" }, bell, left, actions), tiles);
+  }
+
+  _tile(value, label) {
+    return el("div", { class: "tile" }, el("div", { class: "tile-value", text: value }),
+      el("div", { class: "tile-label", text: label }));
+  }
+
+  _tabs(data) {
+    const counts = {
+      now: data.active.length,
+      recommended: this._recs ? this._recs.groups.length
+        + this._recs.categories.reduce((s, c) => s + c.items.length, 0) : null,
+      rules: data.rules.length,
+    };
+    const bar = el("nav", { class: "tabs" });
+    for (const [id, label, ic] of TABS) {
+      const count = counts[id];
+      bar.append(el("button", {
+        class: `tab ${this._tab === id ? "on" : ""}`,
+        onclick: () => this._setTab(id),
+      }, icon(ic), el("span", { text: label }),
+      count ? el("span", { class: "count", text: String(count) }) : null));
+    }
+    return bar;
+  }
+
+  // ------------------------------------------------------------------ now
+
+  _now(data) {
+    const wrap = el("div", { class: "stack" });
     if (!data.active.length) {
-      active.append(el("p", { class: "muted", text: "Nothing needs attention." }));
-    } else {
-      const unacked = data.active.filter((a) => a.priority === "critical" && !a.acked);
-      if (unacked.length) {
-        active.append(el("button", {
-          text: "Acknowledge all critical",
-          onclick: () => this._call("home_alerts", "acknowledge"),
-        }));
-      }
-      for (const alert of data.active) {
-        const row = el("div", { class: "row" },
-          badge(alert.priority),
-          el("span", { class: "grow", text: `${alert.name} (${alert.rule})` }),
-          el("span", { class: "muted", text: alert.acked ? "acknowledged" : (alert.notified ? "notified" : "known") }),
-        );
-        active.append(row);
-      }
+      wrap.append(el("div", { class: "empty card" },
+        el("div", { class: "empty-art" }, icon("mdi:shield-home")),
+        el("h3", { text: "Everything is fine" }),
+        el("p", { text: "When something needs attention it shows up here, with a way to acknowledge it." }),
+        el("button", { class: "btn", onclick: () => this._setTab("recommended") },
+          icon("mdi:star-four-points-outline"), el("span", { text: "See recommended alerts" }))));
+      return wrap;
     }
-    page.append(active);
-
-    // Missing important alerts.
-    if (data.uncovered_total) {
-      const missing = el("div", { class: "card warn" },
-        el("h2", { text: `Important alerts not set up (${data.uncovered_total})` }),
-        el("p", { class: "muted", text: "Add rule → Scan my home adds these in one go." }),
+    const order = { critical: 0, urgent: 1, normal: 2, info: 3 };
+    const sorted = [...data.active].sort((a, b) => order[a.priority] - order[b.priority]);
+    for (const alert of sorted) {
+      const p = PRIORITY[alert.priority] || PRIORITY.normal;
+      const status = alert.acked ? "Acknowledged" : alert.notified ? "Notified" : "Known since start-up";
+      const card = el("div", { class: "alert card", style: `--c:${p.colour}` },
+        el("div", { class: "alert-icon" }, icon(p.icon)),
+        el("div", { class: "alert-body" },
+          el("div", { class: "alert-title", text: alert.name }),
+          el("div", { class: "alert-meta" }, pill(alert.priority), el("span", { text: alert.rule }),
+            el("span", { class: "dot", text: "·" }), el("span", { text: status }))),
       );
-      for (const item of data.uncovered) {
-        missing.append(el("div", { class: "row" },
-          badge(item.priority),
-          el("span", { class: "grow", text: `${item.name}: ${item.label}` }),
-        ));
+      if (alert.priority === "critical" && !alert.acked) {
+        card.append(el("button", {
+          class: "btn small",
+          onclick: () => this._call("home_alerts", "acknowledge", { tag: alert.tag }, "Acknowledged"),
+        }, el("span", { text: "Got it" })));
       }
-      page.append(missing);
+      wrap.append(card);
+    }
+    return wrap;
+  }
+
+  // ---------------------------------------------------------- recommended
+
+  _recommended() {
+    const wrap = el("div", { class: "stack" });
+    if (!this._recs) {
+      wrap.append(el("div", { class: "loading", text: "Looking through your home…" }));
+      return wrap;
+    }
+    const total = this._recs.groups.length
+      + this._recs.categories.reduce((s, c) => s + c.items.length, 0);
+    if (!total) {
+      wrap.append(el("div", { class: "empty card" },
+        el("div", { class: "empty-art" }, icon("mdi:check-decagram")),
+        el("h3", { text: "You're fully covered" }),
+        el("p", { text: "Every alert Home Alerts knows about for your devices is already set up." })));
+      return wrap;
+    }
+    wrap.append(el("p", { class: "intro",
+      text: "Alerts worth having, based on your devices. Important ones are ticked. Pick what you want and install them in one go: each category becomes one rule you can tune later." }));
+
+    if (this._recs.groups.length) {
+      wrap.append(el("h2", { class: "section", text: "Whole-home rules" }));
+      const grid = el("div", { class: "grid" });
+      for (const group of this._recs.groups) {
+        const on = this._selected.has(group.key);
+        grid.append(el("button", {
+          class: `pick-card card ${on ? "on" : ""}`,
+          onclick: () => this._toggle(group.key),
+        },
+        el("div", { class: "pick-top" }, el("div", { class: "pick-icon" }, icon(group.icon)),
+          el("div", { class: "check" }, icon(on ? "mdi:check-circle" : "mdi:circle-outline"))),
+        el("div", { class: "pick-title", text: group.title }),
+        el("div", { class: "pick-desc", text: group.description }),
+        el("div", { class: "pick-meta" }, pill(group.priority),
+          el("span", { text: `${group.count} entities` }))));
+      }
+      wrap.append(grid);
     }
 
-    // Rules.
-    const rules = el("div", { class: "card" }, el("h2", { text: "Rules" }));
-    if (!data.rules.length) rules.append(el("p", { class: "muted", text: "No rules yet." }));
+    for (const cat of this._recs.categories) {
+      const chosen = cat.items.filter((i) => this._selected.has(i.key)).length;
+      const collapsed = this._collapsed.has(cat.id);
+      const all = chosen === cat.items.length;
+      const head = el("div", { class: "cat-head" },
+        el("button", { class: "cat-toggle", onclick: () => {
+          if (collapsed) this._collapsed.delete(cat.id); else this._collapsed.add(cat.id);
+          this._render();
+        } }, icon(collapsed ? "mdi:chevron-right" : "mdi:chevron-down")),
+        el("div", { class: "cat-icon" }, icon(cat.icon)),
+        el("div", { class: "cat-title" }, el("span", { text: cat.title }),
+          el("span", { class: "cat-count", text: `${chosen} of ${cat.items.length} selected` })),
+        el("button", { class: "link", onclick: () => {
+          for (const item of cat.items) {
+            if (all) this._selected.delete(item.key); else this._selected.add(item.key);
+          }
+          this._render();
+        }, text: all ? "Select none" : "Select all" }),
+      );
+      const card = el("div", { class: "card cat" }, head);
+      if (!collapsed) {
+        for (const item of cat.items) {
+          const on = this._selected.has(item.key);
+          card.append(el("label", { class: `item ${on ? "on" : ""}`, onclick: (ev) => {
+            ev.preventDefault();
+            this._toggle(item.key);
+          } },
+          el("div", { class: "box" }, icon(on ? "mdi:checkbox-marked" : "mdi:checkbox-blank-outline")),
+          el("div", { class: "item-text" }, el("div", { class: "item-name", text: item.name }),
+            el("div", { class: "item-label", text: item.label })),
+          pill(item.priority)));
+        }
+      }
+      wrap.append(card);
+    }
+    wrap.append(el("div", { class: "spacer" }));
+    return wrap;
+  }
+
+  _toggle(key) {
+    if (this._selected.has(key)) this._selected.delete(key); else this._selected.add(key);
+    this._render();
+  }
+
+  _installBar() {
+    const n = this._selected.size;
+    return el("div", { class: "install-bar" },
+      el("div", { class: "install-text" }, el("strong", { text: `${n} selected` }),
+        el("span", { text: "Delivered with Smart routing; change anything later in Rules." })),
+      el("button", { class: "link light", onclick: () => { this._selected.clear(); this._render(); }, text: "Clear" }),
+      el("button", { class: "btn light", disabled: this._installing, onclick: () => this._install() },
+        icon("mdi:download"), el("span", { text: this._installing ? "Installing…" : `Install ${n}` })));
+  }
+
+  // ---------------------------------------------------------------- rules
+
+  _rules(data) {
+    const wrap = el("div", { class: "stack" });
+    const add = el("button", { class: "btn", onclick: () => this._go("/config/integrations/integration/home_alerts") },
+      icon("mdi:plus"), el("span", { text: "Add or edit rules" }));
+    wrap.append(el("div", { class: "row-end" }, add));
+    if (!data.rules.length) {
+      wrap.append(el("div", { class: "empty card" }, el("div", { class: "empty-art" }, icon("mdi:tune-variant")),
+        el("h3", { text: "No rules yet" }), el("p", { text: "Start with the Recommended tab." })));
+      return wrap;
+    }
+    const grid = el("div", { class: "grid" });
     for (const rule of data.rules) {
-      const toggle = el("input", { type: "checkbox", title: "Enabled" });
-      toggle.checked = rule.enabled;
-      toggle.disabled = !rule.switch;
-      toggle.addEventListener("change", () => this._call(
-        "switch", toggle.checked ? "turn_on" : "turn_off", { entity_id: rule.switch },
-      ));
-      rules.append(el("div", { class: "row" },
-        toggle,
-        el("span", { class: "grow", text: rule.title }),
-        el("span", { class: "muted", text: `${rule.watched} watched · ${rule.destinations.join(", ")}` }),
-        badge(rule.priority),
-      ));
+      const p = PRIORITY[rule.priority] || PRIORITY.normal;
+      const toggle = el("button", {
+        class: `switch ${rule.enabled ? "on" : ""}`,
+        title: rule.enabled ? "Turn off" : "Turn on",
+        disabled: !rule.switch,
+        onclick: () => this._call("switch", rule.enabled ? "turn_off" : "turn_on", { entity_id: rule.switch }),
+      }, el("span", { class: "knob" }));
+      const chips = el("div", { class: "chips" });
+      for (const dest of rule.destinations) {
+        const [ic, word] = DESTINATION[dest] || ["mdi:bell", dest];
+        chips.append(el("span", { class: "chip" }, icon(ic), el("span", { text: word })));
+      }
+      grid.append(el("div", { class: `rule card ${rule.enabled ? "" : "off"}`, style: `--c:${p.colour}` },
+        el("div", { class: "rule-top" },
+          el("div", { class: "rule-icon" }, icon(rule.group ? "mdi:home-group" : "mdi:bell-cog-outline")),
+          toggle),
+        el("div", { class: "rule-title", text: rule.title }),
+        el("div", { class: "rule-meta" }, pill(rule.priority),
+          el("span", { text: `${rule.watched} watched` })),
+        chips));
     }
-    page.append(rules);
+    wrap.append(grid);
+    return wrap;
+  }
 
-    // History.
-    const hist = el("div", { class: "card" }, el("h2", { text: "Recent" }));
-    if (!data.history.length) hist.append(el("p", { class: "muted", text: "Nothing sent yet." }));
-    for (const item of data.history) {
-      hist.append(el("div", { class: "row" },
-        el("span", { class: "time", text: when(item.time) }),
-        el("span", { class: "grow", text: item.message ? `${item.title}: ${item.message}` : item.title }),
-        el("span", { class: "muted", text: OUTCOME_WORDS[item.outcome] || item.outcome }),
-      ));
+  // ------------------------------------------------------------- activity
+
+  _activity(data) {
+    const wrap = el("div", { class: "stack" });
+    wrap.append(this._chart(data.stats));
+    if (!data.history.length) {
+      wrap.append(el("div", { class: "empty card" }, el("div", { class: "empty-art" }, icon("mdi:history")),
+        el("h3", { text: "Nothing yet" }), el("p", { text: "Alerts you receive show up here." })));
+      return wrap;
     }
-    page.append(hist);
+    let currentDay = null;
+    let list = null;
+    for (const item of data.history) {
+      const day = dayLabel(item.time);
+      if (day !== currentDay) {
+        currentDay = day;
+        wrap.append(el("h2", { class: "section", text: day }));
+        list = el("div", { class: "card timeline" });
+        wrap.append(list);
+      }
+      const [ic, word] = OUTCOME[item.outcome] || (String(item.outcome).startsWith("repeat")
+        ? ["mdi:repeat", `Repeated (${item.outcome.split(" ")[1]})`] : ["mdi:circle-small", item.outcome]);
+      const p = PRIORITY[item.priority] || null;
+      const targets = el("div", { class: "targets" });
+      for (const target of item.targets || []) {
+        const kind = target.split(":")[0];
+        targets.append(icon(TARGET_ICON[kind] || "mdi:bell", { title: target }));
+      }
+      list.append(el("div", { class: "event", style: p ? `--c:${p.colour}` : "" },
+        el("div", { class: "event-time", text: timeOf(item.time) }),
+        el("div", { class: "event-dot" }),
+        el("div", { class: "event-body" },
+          el("div", { class: "event-title", text: item.message ? `${item.title}: ${item.message}` : item.title }),
+          el("div", { class: "event-meta" }, icon(ic), el("span", { text: word }), targets))));
+    }
+    return wrap;
+  }
+
+  _chart(stats) {
+    const card = el("div", { class: "card chart" });
+    card.append(el("div", { class: "chart-head" },
+      el("h3", { text: "Last 14 days" }),
+      el("div", { class: "legend" }, ...["critical", "urgent", "normal", "info"].map((k) =>
+        el("span", { class: "legend-item" }, el("span", { class: "swatch", style: `background:${PRIORITY[k].colour}` }),
+          el("span", { text: PRIORITY[k].word }))))));
+    const max = Math.max(1, ...stats.days.map((d) => d.critical + d.urgent + d.normal + d.info));
+    const bars = el("div", { class: "bars" });
+    for (const day of stats.days) {
+      const total = day.critical + day.urgent + day.normal + day.info;
+      const col = el("div", { class: "bar-col", title: `${day.date}: ${total}` });
+      const stack = el("div", { class: "bar" });
+      for (const k of ["info", "normal", "urgent", "critical"]) {
+        if (day[k]) stack.append(el("div", { style: `height:${(day[k] / max) * 100}%;background:${PRIORITY[k].colour}` }));
+      }
+      col.append(el("div", { class: "bar-total", text: total ? String(total) : "" }), stack,
+        el("div", { class: "bar-label", text: new Date(`${day.date}T12:00`).toLocaleDateString(undefined, { weekday: "narrow" }) }));
+      bars.append(col);
+    }
+    card.append(bars);
+    return card;
   }
 }
 
 const STYLE = `
-  :host { display:block; background:var(--primary-background-color); min-height:100vh; color:var(--primary-text-color); font-family:var(--paper-font-body1_-_font-family, sans-serif); }
-  .page { max-width:900px; margin:0 auto; padding:16px; }
-  .header { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
-  h1 { font-size:28px; font-weight:400; margin:8px 0; }
-  h2 { font-size:18px; font-weight:500; margin:0 0 8px; }
-  .actions { display:flex; gap:8px; }
-  button { background:var(--primary-color); color:var(--text-primary-color, #fff); border:none; border-radius:18px; padding:8px 16px; font-size:14px; cursor:pointer; }
-  button.secondary { background:transparent; color:var(--primary-color); border:1px solid var(--primary-color); }
-  .status { display:flex; flex-wrap:wrap; gap:6px 18px; color:var(--secondary-text-color); margin:4px 0 16px; font-size:14px; }
-  .card { background:var(--card-background-color); border-radius:12px; padding:16px; margin-bottom:16px; box-shadow:var(--ha-card-box-shadow, 0 1px 3px rgba(0,0,0,.2)); }
-  .card.warn { border-left:4px solid var(--warning-color, #ff9800); }
-  .row { display:flex; align-items:center; gap:10px; padding:6px 0; border-top:1px solid var(--divider-color); font-size:14px; }
-  .row:first-of-type { border-top:none; }
-  .grow { flex:1; min-width:0; overflow-wrap:anywhere; }
-  .muted { color:var(--secondary-text-color); font-size:13px; }
-  .time { color:var(--secondary-text-color); font-size:13px; min-width:86px; }
-  .badge { color:#fff; border-radius:10px; padding:1px 8px; font-size:12px; text-transform:capitalize; }
-  .error { background:var(--error-color, #db4437); color:#fff; padding:8px 12px; border-radius:8px; margin-bottom:12px; }
-  input[type=checkbox] { width:18px; height:18px; }
+  :host { display:block; height:100%; color:var(--primary-text-color); font-family:var(--ha-font-family-body, Roboto, sans-serif); --radius:16px; --accent:var(--primary-color, #3e63dd); }
+  .frame { display:flex; flex-direction:column; height:100vh; background:var(--primary-background-color); }
+  .toolbar { display:flex; align-items:center; gap:4px; height:56px; padding:0 12px; background:var(--app-header-background-color, var(--primary-background-color)); color:var(--app-header-text-color, var(--primary-text-color)); border-bottom:1px solid var(--divider-color); flex:none; }
+  .toolbar-title { font-size:20px; margin-left:12px; }
+  .scroller { flex:1; overflow-y:auto; }
+  .page { max-width:1040px; margin:0 auto; padding:20px 16px 96px; }
+  ha-icon { --mdc-icon-size:20px; display:inline-flex; }
+
+  .hero { position:relative; overflow:hidden; border-radius:24px; padding:24px; color:#fff; background:linear-gradient(135deg, #2f6f5e 0%, #1f4e79 100%); box-shadow:0 10px 30px rgba(0,0,0,.18); }
+  .hero.active { background:linear-gradient(135deg, #3e63dd 0%, #5b3ad1 100%); }
+  .hero.critical { background:linear-gradient(135deg, #e5484d 0%, #b3261e 60%, #7a1c1c 100%); }
+  .hero::after { content:""; position:absolute; right:-80px; top:-80px; width:260px; height:260px; border-radius:50%; background:rgba(255,255,255,.08); }
+  .hero-main { display:flex; align-items:center; gap:20px; flex-wrap:wrap; position:relative; z-index:1; }
+  .bell { width:72px; height:72px; border-radius:50%; display:grid; place-items:center; background:rgba(255,255,255,.18); flex:none; }
+  .bell ha-icon { --mdc-icon-size:38px; }
+  .bell.critical ha-icon { animation:ring 1.6s ease-in-out infinite; transform-origin:50% 10%; }
+  .bell.critical { animation:pulse 1.6s ease-out infinite; }
+  .bell.active ha-icon { animation:ring 3s ease-in-out infinite; transform-origin:50% 10%; }
+  @keyframes ring { 0%,60%,100% { transform:rotate(0) } 10% { transform:rotate(14deg) } 20% { transform:rotate(-12deg) } 30% { transform:rotate(8deg) } 40% { transform:rotate(-6deg) } 50% { transform:rotate(3deg) } }
+  @keyframes pulse { 0% { box-shadow:0 0 0 0 rgba(255,255,255,.45) } 100% { box-shadow:0 0 0 22px rgba(255,255,255,0) } }
+  .hero-text { flex:1; min-width:220px; }
+  .headline { font-size:26px; font-weight:600; letter-spacing:-.01em; }
+  .sub { opacity:.85; margin-top:2px; }
+  .route { display:inline-flex; align-items:center; gap:8px; margin-top:12px; padding:6px 12px; border-radius:999px; background:rgba(255,255,255,.16); font-size:14px; }
+  .route ha-icon { --mdc-icon-size:18px; }
+  .hero-actions { display:flex; gap:8px; flex-wrap:wrap; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(96px, 1fr)); gap:10px; margin-top:20px; position:relative; z-index:1; }
+  .tile { background:rgba(255,255,255,.14); border-radius:14px; padding:10px 14px; }
+  .tile-value { font-size:22px; font-weight:600; }
+  .tile-label { font-size:12px; opacity:.8; text-transform:uppercase; letter-spacing:.05em; }
+
+  .tabs { display:flex; gap:6px; margin:20px 0 16px; padding:4px; border-radius:999px; background:var(--secondary-background-color, rgba(127,127,127,.12)); overflow-x:auto; }
+  .tab { flex:1; display:inline-flex; align-items:center; justify-content:center; gap:8px; border:none; background:none; color:var(--secondary-text-color); padding:10px 14px; border-radius:999px; font:inherit; font-size:14px; cursor:pointer; white-space:nowrap; transition:background .15s, color .15s; }
+  .tab.on { background:var(--card-background-color); color:var(--primary-text-color); box-shadow:0 1px 4px rgba(0,0,0,.12); font-weight:500; }
+  .count { background:var(--accent); color:#fff; border-radius:999px; font-size:11px; padding:1px 7px; }
+
+  .card { background:var(--card-background-color); border-radius:var(--radius); box-shadow:var(--ha-card-box-shadow, 0 1px 3px rgba(0,0,0,.12)); border:1px solid var(--divider-color); }
+  .stack { display:flex; flex-direction:column; gap:12px; }
+  .section { font-size:13px; font-weight:600; text-transform:uppercase; letter-spacing:.06em; color:var(--secondary-text-color); margin:12px 4px 0; }
+  .intro { color:var(--secondary-text-color); margin:0 4px; line-height:1.5; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:12px; }
+  .row-end { display:flex; justify-content:flex-end; }
+
+  .btn { display:inline-flex; align-items:center; gap:8px; border:none; border-radius:999px; padding:10px 18px; font:inherit; font-size:14px; font-weight:500; cursor:pointer; background:var(--accent); color:var(--text-primary-color, #fff); transition:transform .1s, filter .15s; }
+  .btn:hover { filter:brightness(1.08); } .btn:active { transform:scale(.97); }
+  .btn.light { background:#fff; color:#1c2024; }
+  .btn.ghost { background:rgba(255,255,255,.16); color:#fff; }
+  .btn.small { padding:6px 14px; font-size:13px; }
+  .btn[disabled] { opacity:.6; cursor:default; }
+  .link { background:none; border:none; color:var(--accent); font:inherit; font-size:14px; cursor:pointer; padding:6px 8px; }
+  .link.light { color:#fff; opacity:.85; }
+
+  .pill { display:inline-block; font-size:11px; font-weight:600; padding:2px 9px; border-radius:999px; color:var(--c); background:color-mix(in srgb, var(--c) 14%, transparent); }
+  .dot { opacity:.5; }
+
+  .alert { display:flex; align-items:center; gap:14px; padding:14px 16px; border-left:5px solid var(--c); }
+  .alert-icon { width:42px; height:42px; border-radius:12px; display:grid; place-items:center; color:var(--c); background:color-mix(in srgb, var(--c) 14%, transparent); flex:none; }
+  .alert-body { flex:1; min-width:0; }
+  .alert-title { font-weight:500; font-size:15px; overflow-wrap:anywhere; }
+  .alert-meta { display:flex; align-items:center; gap:8px; flex-wrap:wrap; color:var(--secondary-text-color); font-size:13px; margin-top:4px; }
+
+  .empty { text-align:center; padding:36px 20px; color:var(--secondary-text-color); }
+  .empty h3 { color:var(--primary-text-color); margin:12px 0 4px; font-weight:500; }
+  .empty p { margin:0 0 16px; }
+  .empty-art { width:84px; height:84px; margin:0 auto; border-radius:50%; display:grid; place-items:center; background:color-mix(in srgb, var(--accent) 12%, transparent); color:var(--accent); }
+  .empty-art ha-icon { --mdc-icon-size:44px; }
+  .loading { padding:40px; text-align:center; color:var(--secondary-text-color); }
+  .error { display:flex; gap:8px; align-items:center; background:#e5484d; color:#fff; padding:10px 14px; border-radius:12px; margin-bottom:12px; }
+
+  .pick-card { text-align:left; font:inherit; color:inherit; padding:16px; cursor:pointer; transition:border-color .15s, box-shadow .15s; }
+  .pick-card.on { border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+  .pick-top { display:flex; justify-content:space-between; align-items:center; }
+  .pick-icon { width:40px; height:40px; border-radius:12px; display:grid; place-items:center; background:color-mix(in srgb, var(--accent) 12%, transparent); color:var(--accent); }
+  .check { color:var(--accent); } .check ha-icon { --mdc-icon-size:24px; }
+  .pick-title { font-weight:600; margin-top:12px; }
+  .pick-desc { color:var(--secondary-text-color); font-size:13px; margin:4px 0 10px; line-height:1.4; }
+  .pick-meta { display:flex; gap:8px; align-items:center; font-size:13px; color:var(--secondary-text-color); }
+
+  .cat { overflow:hidden; }
+  .cat-head { display:flex; align-items:center; gap:10px; padding:12px 14px; }
+  .cat-toggle { background:none; border:none; color:var(--secondary-text-color); cursor:pointer; padding:4px; border-radius:8px; }
+  .cat-icon { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; background:color-mix(in srgb, var(--accent) 12%, transparent); color:var(--accent); flex:none; }
+  .cat-title { flex:1; display:flex; flex-direction:column; font-weight:600; }
+  .cat-count { font-weight:400; font-size:12px; color:var(--secondary-text-color); }
+  .item { display:flex; align-items:center; gap:12px; padding:10px 16px 10px 20px; border-top:1px solid var(--divider-color); cursor:pointer; transition:background .12s; }
+  .item:hover { background:color-mix(in srgb, var(--accent) 5%, transparent); }
+  .box { color:var(--secondary-text-color); } .item.on .box { color:var(--accent); }
+  .box ha-icon { --mdc-icon-size:22px; }
+  .item-text { flex:1; min-width:0; }
+  .item-name { overflow-wrap:anywhere; }
+  .item-label { font-size:13px; color:var(--secondary-text-color); }
+  .spacer { height:40px; }
+
+  .install-bar { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); width:min(760px, calc(100% - 32px)); display:flex; align-items:center; gap:12px; padding:12px 12px 12px 20px; border-radius:999px; background:#1c2024; color:#fff; box-shadow:0 12px 32px rgba(0,0,0,.3); animation:rise .2s ease-out; z-index:5; }
+  .install-text { flex:1; display:flex; flex-direction:column; font-size:13px; } .install-text span { opacity:.7; }
+  @keyframes rise { from { transform:translate(-50%, 20px); opacity:0 } to { transform:translate(-50%, 0); opacity:1 } }
+  .toast { position:fixed; left:50%; top:72px; transform:translateX(-50%); background:#1c2024; color:#fff; padding:10px 18px; border-radius:999px; box-shadow:0 8px 24px rgba(0,0,0,.25); z-index:6; animation:fade .2s ease-out; }
+  @keyframes fade { from { opacity:0 } to { opacity:1 } }
+
+  .rule { padding:16px; display:flex; flex-direction:column; gap:10px; border-top:4px solid var(--c); transition:opacity .15s; }
+  .rule.off { opacity:.55; }
+  .rule-top { display:flex; justify-content:space-between; align-items:center; }
+  .rule-icon { width:40px; height:40px; border-radius:12px; display:grid; place-items:center; color:var(--c); background:color-mix(in srgb, var(--c) 14%, transparent); }
+  .rule-title { font-weight:600; font-size:15px; overflow-wrap:anywhere; }
+  .rule-meta { display:flex; gap:8px; align-items:center; color:var(--secondary-text-color); font-size:13px; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; }
+  .chip { display:inline-flex; align-items:center; gap:4px; font-size:12px; padding:3px 9px; border-radius:999px; background:var(--secondary-background-color, rgba(127,127,127,.12)); color:var(--secondary-text-color); }
+  .chip ha-icon { --mdc-icon-size:14px; }
+  .switch { width:44px; height:26px; border-radius:999px; border:none; background:var(--disabled-color, #bdbdbd); position:relative; cursor:pointer; transition:background .15s; flex:none; }
+  .switch.on { background:var(--accent); }
+  .knob { position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.3); transition:left .15s; }
+  .switch.on .knob { left:21px; }
+
+  .chart { padding:16px 18px; }
+  .chart-head { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+  .chart-head h3 { margin:0; font-size:15px; font-weight:600; }
+  .legend { display:flex; gap:12px; font-size:12px; color:var(--secondary-text-color); }
+  .legend-item { display:inline-flex; gap:6px; align-items:center; }
+  .swatch { width:10px; height:10px; border-radius:3px; }
+  .bars { display:grid; grid-template-columns:repeat(14, 1fr); gap:6px; height:150px; margin-top:14px; align-items:end; }
+  .bar-col { display:flex; flex-direction:column; align-items:center; height:100%; justify-content:flex-end; gap:4px; }
+  .bar { width:100%; max-width:28px; height:100px; display:flex; flex-direction:column-reverse; border-radius:6px; overflow:hidden; background:var(--secondary-background-color, rgba(127,127,127,.1)); }
+  .bar-total { font-size:11px; color:var(--secondary-text-color); height:14px; }
+  .bar-label { font-size:11px; color:var(--secondary-text-color); }
+
+  .timeline { padding:6px 0; }
+  .event { display:grid; grid-template-columns:56px 14px 1fr; gap:10px; padding:10px 16px; align-items:start; }
+  .event + .event { border-top:1px solid var(--divider-color); }
+  .event-time { color:var(--secondary-text-color); font-size:13px; padding-top:1px; }
+  .event-dot { width:10px; height:10px; border-radius:50%; margin-top:5px; background:var(--c, var(--disabled-color, #bdbdbd)); }
+  .event-title { overflow-wrap:anywhere; }
+  .event-meta { display:flex; align-items:center; gap:6px; color:var(--secondary-text-color); font-size:12px; margin-top:3px; }
+  .event-meta ha-icon { --mdc-icon-size:15px; }
+  .targets { display:inline-flex; gap:4px; margin-left:6px; }
+
+  @media (max-width:600px) {
+    .page { padding:12px 10px 96px; }
+    .hero { padding:18px; border-radius:20px; }
+    .headline { font-size:21px; }
+    .bell { width:56px; height:56px; } .bell ha-icon { --mdc-icon-size:30px; }
+    .tab span:not(.count) { display:none; }
+    .bars { gap:3px; }
+  }
 `;
 
 customElements.define("home-alerts-panel", HomeAlertsPanel);

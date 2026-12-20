@@ -17,6 +17,7 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_change,
 )
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
 
@@ -46,10 +47,12 @@ from .const import (
     DEFAULT_REPEAT_CRITICAL,
     DEST_SMART,
     DIGEST_MAX_LINES,
+    DOMAIN,
     HISTORY_SIZE,
     MAX_REPEATS,
     PRIORITY_RANK,
     SIGNAL_HISTORY,
+    STORAGE_VERSION,
     SUBENTRY_RULE,
 )
 from .group import resolve_group
@@ -129,9 +132,16 @@ class AlertEngine:
         self.sizes: dict[str, int] = {}
         self.held: list[dict[str, Any]] = []
         self.history: list[dict[str, Any]] = []
+        self._store: Store[list[dict[str, Any]]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.history")
         self._unsubs: list[Callable[[], None]] = []
 
     # ---- lifecycle -------------------------------------------------------
+
+    async def async_load(self) -> None:
+        """Load the saved history."""
+        saved = await self._store.async_load()
+        if isinstance(saved, list):
+            self.history = saved[:HISTORY_SIZE]
 
     @callback
     def async_start(self) -> None:
@@ -320,7 +330,7 @@ class AlertEngine:
                     "tag": tag,
                 }
             )
-            self._record(rule_id, title, message, "digest", [])
+            self._record(rule_id, title, message, "digest", [], priority)
             return "digest"
         if self._quiet_now() and PRIORITY_RANK.get(priority, 1) < PRIORITY_RANK.get(
             self.quiet_min, 2
@@ -336,7 +346,7 @@ class AlertEngine:
                     "rule_id": rule_id,
                 }
             )
-            self._record(rule_id, title, message, "held", [])
+            self._record(rule_id, title, message, "held", [], priority)
             return "held"
         sent, fallback = await self.router.async_route(destinations, title, message, priority, tag)
         if on_sent is not None:
@@ -345,7 +355,7 @@ class AlertEngine:
             if priority == "critical" and sent:
                 self._schedule_repeat(on_sent)
         outcome = ("sent_fallback" if fallback else "sent") if sent else "no_target"
-        self._record(rule_id, title, message, outcome, sent)
+        self._record(rule_id, title, message, outcome, sent, priority)
         return outcome
 
     def _drop_held(self, tag: str) -> None:
@@ -393,7 +403,7 @@ class AlertEngine:
         title, message, priority, destinations = cs.last_delivery
         sent, _ = await self.router.async_route(destinations, title, message, priority, cs.tag)
         cs.sent_to = sorted(set(cs.sent_to) | set(sent))
-        self._record(cs.rule_id, title, message, f"repeat {cs.repeats}", sent)
+        self._record(cs.rule_id, title, message, f"repeat {cs.repeats}", sent, priority)
         self._schedule_repeat(cs)
 
     @callback
@@ -487,10 +497,18 @@ class AlertEngine:
             )
             if cs is not None:
                 cs.sent_to = sent
-            self._record(item["rule_id"], item["title"], item["message"], "sent", sent)
+            self._record(
+                item["rule_id"], item["title"], item["message"], "sent", sent, item["priority"]
+            )
 
     def _record(
-        self, rule_id: str, title: str, message: str, outcome: str, targets: list[str]
+        self,
+        rule_id: str,
+        title: str,
+        message: str,
+        outcome: str,
+        targets: list[str],
+        priority: str = "",
     ) -> None:
         self.history.insert(
             0,
@@ -501,7 +519,36 @@ class AlertEngine:
                 "message": message,
                 "outcome": outcome,
                 "targets": targets,
+                "priority": priority,
             },
         )
         del self.history[HISTORY_SIZE:]
+        self._store.async_delay_save(lambda: self.history, 10)
         async_dispatcher_send(self.hass, SIGNAL_HISTORY.format(self.entry.entry_id))
+
+    def stats(self, days: int = 14) -> dict[str, Any]:
+        """Delivered alerts per day and priority, for the Activity chart."""
+        today = dt_util.now().date()
+        buckets = {
+            (today - timedelta(days=offset)).isoformat(): dict.fromkeys(
+                ("critical", "urgent", "normal", "info"), 0
+            )
+            for offset in range(days - 1, -1, -1)
+        }
+        acknowledged = 0
+        for item in self.history:
+            if item["outcome"] == "acknowledged":
+                acknowledged += 1
+                continue
+            if not str(item["outcome"]).startswith("sent"):
+                continue
+            day = dt_util.as_local(dt_util.parse_datetime(item["time"])).date().isoformat()
+            if day in buckets:
+                bucket = buckets[day]
+                prio = item.get("priority") or "normal"
+                bucket[prio if prio in bucket else "normal"] += 1
+        return {
+            "days": [{"date": day, **counts} for day, counts in buckets.items()],
+            "total": sum(sum(c.values()) for c in buckets.values()),
+            "acknowledged": acknowledged,
+        }
