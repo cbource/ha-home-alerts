@@ -321,3 +321,20 @@ async def test_group_reloads_when_entities_are_added(hass, make_entry, phone_cal
     await hass.async_block_till_done()
     assert entry.runtime_data.sizes["grp"] == 2
     assert a
+
+
+async def test_already_offline_at_startup_is_not_reported(hass, make_entry, phone_calls, pc_calls):
+    plug = "switch.printer"
+    hass.states.async_set(plug, "unavailable")
+    await make_entry([rule([check(plug, condition="unavailable", value=None, minutes=30)])])
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=31))
+    await hass.async_block_till_done()
+    assert not phone_calls
+    # Comes back, then fails again: now it is reported.
+    hass.states.async_set(plug, "on")
+    await hass.async_block_till_done()
+    hass.states.async_set(plug, "unavailable")
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=62))
+    await hass.async_block_till_done()
+    assert len(phone_calls) == 1

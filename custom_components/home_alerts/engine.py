@@ -168,11 +168,10 @@ class AlertEngine:
         """At start-up, avoid re-sending alerts that were true before a restart."""
         if cs.check[CONF_CONDITION] == COND_EVENT:
             return
-        if not is_met(cs.check, self.hass.states.get(cs.check[CONF_ENTITY_ID])):
-            return
-        if int(cs.check.get(CONF_FOR_MINUTES) or 0) > 0:
-            self._schedule(cs)
-        else:
+        # Already true (or not loaded yet) when HA starts: it was either reported
+        # before the restart or is a start-up blip. Treat it as known, so restarts
+        # and updates do not produce a burst of repeat alerts.
+        if is_met(cs.check, self.hass.states.get(cs.check[CONF_ENTITY_ID])):
             cs.active = True
 
     @callback
