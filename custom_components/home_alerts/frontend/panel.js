@@ -94,7 +94,7 @@ class HomeAlertsPanel extends HTMLElement {
 
   connectedCallback() {
     this._timer = setInterval(() => {
-      if (this._tab !== "recommended" && !document.hidden) this._load();
+      if (this._tab !== "recommended" && !this._flow && !document.hidden) this._load();
     }, 15000);
   }
 
@@ -167,11 +167,6 @@ class HomeAlertsPanel extends HTMLElement {
     }, 3500);
   }
 
-  _go(path) {
-    history.pushState(null, "", path);
-    window.dispatchEvent(new CustomEvent("location-changed"));
-  }
-
   _setTab(tab) {
     this._tab = tab;
     if (tab === "recommended" && !this._recs) this._loadRecs();
@@ -226,6 +221,7 @@ class HomeAlertsPanel extends HTMLElement {
       root.append(this._installBar());
     }
     if (this._toast) root.append(el("div", { class: "toast", text: this._toast }));
+    if (this._dialog) root.append(this._dialog);
     this._scroller.scrollTop = scroll;
   }
 
@@ -449,8 +445,8 @@ class HomeAlertsPanel extends HTMLElement {
 
   _rules(data) {
     const wrap = el("div", { class: "stack" });
-    const add = el("button", { class: "btn", onclick: () => this._go("/config/integrations/integration/home_alerts") },
-      icon("mdi:plus"), el("span", { text: "Add or edit rules" }));
+    const add = el("button", { class: "btn", onclick: () => this._openFlow() },
+      icon("mdi:plus"), el("span", { text: "Add rule" }));
     wrap.append(el("div", { class: "row-end" }, add));
     if (!data.rules.length) {
       wrap.append(el("div", { class: "empty card" }, el("div", { class: "empty-art" }, icon("mdi:tune-variant")),
@@ -474,7 +470,9 @@ class HomeAlertsPanel extends HTMLElement {
       grid.append(el("div", { class: `rule card ${rule.enabled ? "" : "off"}`, style: `--c:${p.colour}` },
         el("div", { class: "rule-top" },
           el("div", { class: "rule-icon" }, icon(rule.group ? "mdi:home-group" : "mdi:bell-cog-outline")),
-          toggle),
+          el("div", { class: "rule-actions" },
+            el("button", { class: "icon-btn", title: "Edit", onclick: () => this._openFlow(rule) }, icon("mdi:pencil")),
+            toggle)),
         el("div", { class: "rule-title", text: rule.title }),
         el("div", { class: "rule-meta" }, pill(rule.priority),
           el("span", { text: `${rule.watched} watched` })),
@@ -482,6 +480,181 @@ class HomeAlertsPanel extends HTMLElement {
     }
     wrap.append(grid);
     return wrap;
+  }
+
+
+  // ------------------------------------------------------------ rule popup
+  // Drives Home Assistant's own rule wizard (config subentry flow) in a popup,
+  // rendered with HA's ha-form so selectors look native.
+
+  async _ensureForm() {
+    if (customElements.get("ha-form")) return true;
+    try {
+      const helpers = await window.loadCardHelpers();
+      const card = await helpers.createCardElement({ type: "entities", entities: [] });
+      await card.constructor.getConfigElement();
+      await Promise.race([customElements.whenDefined("ha-form"), new Promise((r) => setTimeout(r, 5000))]);
+    } catch (err) {
+      // fall through
+    }
+    return Boolean(customElements.get("ha-form"));
+  }
+
+  async _openFlow(rule = null) {
+    this._flow = { rule, step: null, data: {}, busy: true, error: null };
+    this._dialog = el("div", { class: "overlay", onclick: (ev) => { if (ev.target === this._dialog) this._closeFlow(); } });
+    this._drawFlow();
+    this._render();
+    try {
+      const [ok, localize] = await Promise.all([
+        this._ensureForm(),
+        this._hass.loadBackendTranslation("config_subentries", "home_alerts"),
+      ]);
+      await this._hass.loadBackendTranslation("selector", "home_alerts");
+      this._localize = this._hass.localize || localize;
+      if (!ok) throw new Error("The form component did not load. Open Settings → Devices & services → Home Alerts instead.");
+      const body = { handler: [this._data.entry_id, "rule"], show_advanced_options: false };
+      if (rule) body.subentry_id = rule.id;
+      this._setStep(await this._hass.callApi("POST", "config/config_entries/subentries/flow", body));
+    } catch (err) {
+      this._flow.busy = false;
+      this._flow.error = err.body?.message || err.message || String(err);
+      this._drawFlow();
+    }
+  }
+
+  _t(path) {
+    const key = `component.home_alerts.config_subentries.rule.${path}`;
+    const text = this._localize ? this._localize(key) : "";
+    return text && text !== key ? text : "";
+  }
+
+  _fill(text, placeholders) {
+    return (text || "").replace(/\{(\w+)\}/g, (m, k) => (placeholders && k in placeholders ? placeholders[k] : m))
+      .replace(/\*\*/g, "");
+  }
+
+  _setStep(step) {
+    const flow = this._flow;
+    if (!flow) return;
+    flow.busy = false;
+    flow.step = step;
+    flow.error = null;
+    if (step.type === "form") {
+      const data = {};
+      for (const field of step.data_schema || []) {
+        const suggested = field.description?.suggested_value;
+        if (suggested !== undefined) data[field.name] = suggested;
+        else if (field.default !== undefined) data[field.name] = field.default;
+      }
+      flow.data = data;
+    }
+    if (step.type === "create_entry" || step.type === "abort") {
+      const done = step.type === "create_entry" || step.reason === "reconfigure_successful";
+      const message = this._fill(this._t(`abort.${step.reason}`), step.description_placeholders);
+      this._closeFlow(false);
+      this._flash(done ? (flow.rule ? "Rule updated" : "Rule added") : message || step.reason);
+      setTimeout(() => this._load(), 1200);
+      return;
+    }
+    this._drawFlow();
+  }
+
+  async _submit(payload) {
+    const flow = this._flow;
+    flow.busy = true;
+    this._drawFlow();
+    try {
+      this._setStep(await this._hass.callApi("POST", `config/config_entries/subentries/flow/${flow.step.flow_id}`, payload));
+    } catch (err) {
+      flow.busy = false;
+      flow.error = err.body?.message || err.message || String(err);
+      this._drawFlow();
+    }
+  }
+
+  async _deleteRule() {
+    const rule = this._flow?.rule;
+    if (!rule || !confirm(`Delete the rule "${rule.title}"?`)) return;
+    try {
+      await this._hass.callWS({ type: "config_entries/subentries/delete", entry_id: this._data.entry_id, subentry_id: rule.id });
+      this._closeFlow();
+      this._flash("Rule deleted");
+      setTimeout(() => this._load(), 1200);
+    } catch (err) {
+      this._flow.error = err.message || String(err);
+      this._drawFlow();
+    }
+  }
+
+  _closeFlow(abort = true) {
+    const step = this._flow?.step;
+    if (abort && step?.flow_id && step.type !== "create_entry" && step.type !== "abort") {
+      this._hass.callApi("DELETE", `config/config_entries/subentries/flow/${step.flow_id}`).catch(() => {});
+    }
+    this._flow = null;
+    this._dialog = null;
+    this._render();
+  }
+
+  _drawFlow() {
+    const flow = this._flow;
+    if (!flow || !this._dialog) return;
+    const step = flow.step;
+    const stepId = step?.step_id;
+    const title = (step && this._fill(this._t(`step.${stepId}.title`), step.description_placeholders))
+      || (flow.rule ? `Edit ${flow.rule.title}` : "Add rule");
+    const desc = step ? this._fill(this._t(`step.${stepId}.description`), step.description_placeholders) : "";
+
+    const body = el("div", { class: "dlg-body" });
+    if (flow.error) body.append(el("div", { class: "error" }, icon("mdi:alert-circle"), el("span", { text: flow.error })));
+    if (desc) body.append(el("p", { class: "dlg-desc", text: desc }));
+
+    const footer = el("div", { class: "dlg-foot" });
+    if (flow.rule) footer.append(el("button", { class: "link danger", onclick: () => this._deleteRule() },
+      icon("mdi:delete-outline"), el("span", { text: "Delete rule" })));
+    footer.append(el("div", { class: "grow" }));
+
+    if (!step) {
+      if (!flow.error) body.append(el("div", { class: "loading", text: "Opening…" }));
+    } else if (step.type === "menu") {
+      const options = Array.isArray(step.menu_options) ? step.menu_options : Object.keys(step.menu_options);
+      const menuIcons = { device: "mdi:devices", entity: "mdi:shape-outline", group: "mdi:home-group",
+        scan: "mdi:radar", edit_delivery: "mdi:send-outline", edit_checks: "mdi:format-list-checks", edit_group: "mdi:home-group" };
+      const list = el("div", { class: "menu" });
+      for (const opt of options) {
+        const label = this._t(`step.${stepId}.menu_options.${opt}`)
+          || (!Array.isArray(step.menu_options) && step.menu_options[opt]) || opt;
+        list.append(el("button", { class: "menu-item", disabled: flow.busy, onclick: () => this._submit({ next_step_id: opt }) },
+          el("div", { class: "menu-icon" }, icon(menuIcons[opt] || "mdi:chevron-right")),
+          el("span", { text: label }), icon("mdi:chevron-right")));
+      }
+      body.append(list);
+    } else if (step.type === "form") {
+      const form = document.createElement("ha-form");
+      form.hass = this._hass;
+      form.schema = step.data_schema;
+      form.data = flow.data;
+      form.error = step.errors || {};
+      form.computeLabel = (field) => this._t(`step.${stepId}.data.${field.name}`) || field.name;
+      form.computeHelper = (field) => this._t(`step.${stepId}.data_description.${field.name}`);
+      form.computeError = (error) => this._t(`error.${error}`) || error;
+      form.localizeValue = (key) => (this._localize ? this._localize(`component.home_alerts.selector.${key}`) : key);
+      form.addEventListener("value-changed", (ev) => {
+        flow.data = ev.detail.value;
+        form.data = flow.data;
+      });
+      body.append(form);
+      footer.append(el("button", { class: "btn", disabled: flow.busy, onclick: () => this._submit(flow.data) },
+        el("span", { text: flow.busy ? "Working…" : step.last_step === false ? "Next" : "Save" })));
+    }
+
+    const box = el("div", { class: "dialog", role: "dialog", "aria-modal": "true" },
+      el("div", { class: "dlg-head" },
+        el("div", { class: "dlg-title", text: title }),
+        el("button", { class: "icon-btn", title: "Close", onclick: () => this._closeFlow() }, icon("mdi:close"))),
+      body, footer);
+    this._dialog.replaceChildren(box);
   }
 
   // ------------------------------------------------------------- activity
@@ -682,6 +855,26 @@ const STYLE = `
   .event-meta { display:flex; align-items:center; gap:6px; color:var(--secondary-text-color); font-size:12px; margin-top:3px; }
   .event-meta ha-icon { --mdc-icon-size:15px; }
   .targets { display:inline-flex; gap:4px; margin-left:6px; }
+
+
+  .rule-actions { display:flex; align-items:center; gap:6px; }
+  .icon-btn { background:none; border:none; color:var(--secondary-text-color); cursor:pointer; width:36px; height:36px; border-radius:50%; display:grid; place-items:center; }
+  .icon-btn:hover { background:color-mix(in srgb, var(--primary-text-color) 8%, transparent); color:var(--primary-text-color); }
+  .overlay { position:fixed; inset:0; background:rgba(0,0,0,.45); display:grid; place-items:center; z-index:10; animation:fade .15s ease-out; padding:16px; }
+  .dialog { width:min(560px, 100%); max-height:calc(100vh - 32px); display:flex; flex-direction:column; background:var(--card-background-color, #fff); color:var(--primary-text-color); border-radius:24px; box-shadow:0 24px 64px rgba(0,0,0,.35); overflow:hidden; animation:pop .18s ease-out; }
+  @keyframes pop { from { transform:scale(.96); opacity:0 } to { transform:scale(1); opacity:1 } }
+  .dlg-head { display:flex; align-items:center; gap:8px; padding:18px 14px 6px 22px; }
+  .dlg-title { flex:1; font-size:19px; font-weight:600; }
+  .dlg-body { padding:6px 22px 12px; overflow-y:auto; }
+  .dlg-desc { color:var(--secondary-text-color); margin:0 0 12px; line-height:1.45; white-space:pre-line; }
+  .dlg-foot { display:flex; align-items:center; gap:8px; padding:12px 18px 18px; border-top:1px solid var(--divider-color); }
+  .grow { flex:1; }
+  .link.danger { color:var(--error-color, #e5484d); display:inline-flex; align-items:center; gap:4px; }
+  .menu { display:flex; flex-direction:column; gap:8px; }
+  .menu-item { display:flex; align-items:center; gap:12px; text-align:left; font:inherit; color:inherit; padding:12px 14px; border-radius:14px; border:1px solid var(--divider-color); background:none; cursor:pointer; transition:border-color .15s, background .15s; }
+  .menu-item:hover { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 6%, transparent); }
+  .menu-item span { flex:1; }
+  .menu-icon { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; background:color-mix(in srgb, var(--accent) 12%, transparent); color:var(--accent); flex:none; }
 
   @media (max-width:600px) {
     .page { padding:12px 10px 96px; }
