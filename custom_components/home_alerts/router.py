@@ -116,6 +116,24 @@ class Router:
                 sent.append(target)
         return sent
 
+    async def async_route(
+        self, destinations: list[str], title: str, message: str, priority: str, tag: str
+    ) -> tuple[list[str], bool]:
+        """Resolve and send. Smart falls back to the phones when the PC cannot be reached.
+
+        Returns the targets that worked and whether the fallback was used.
+        """
+        targets = self.targets(destinations, priority)
+        sent = await self.async_send(targets, title, message, priority, tag)
+        pc_failed = any(t.startswith("pc:") and t not in sent for t in targets)
+        if DEST_SMART in destinations and pc_failed:
+            phones = [f"phone:{p}" for p in self.phones if f"phone:{p}" not in targets]
+            if phones:
+                _LOGGER.info("PC unreachable, sending to the phones instead")
+                sent += await self.async_send(phones, title, message, priority, tag)
+                return sent, True
+        return sent, False
+
     async def async_clear(self, targets: list[str], tag: str) -> None:
         """Remove a notification that is no longer true."""
         for target in targets:

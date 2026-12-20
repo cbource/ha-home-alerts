@@ -200,3 +200,22 @@ async def test_missing_service_is_skipped(hass: HomeAssistant, make_entry) -> No
     hass.states.async_set(LEAK, "on")
     await hass.async_block_till_done()
     assert entry.runtime_data.history[0]["outcome"] == "no_target"
+
+
+async def test_smart_falls_back_to_phone_when_pc_fails(hass, make_entry, phone_calls) -> None:
+    """PC unlocked but its notify call fails (agent not connected): phone gets it."""
+    from homeassistant.exceptions import HomeAssistantError
+
+    async def _fail(call):
+        raise HomeAssistantError("not connected to local push notifications")
+
+    hass.services.async_register("notify", "mobile_app_desktop", _fail)
+    hass.states.async_set(PC_LOCK, "on")
+    hass.states.async_set(LEAK, "off")
+    entry = await make_entry([rule([check(LEAK)], priority="normal")])
+    hass.states.async_set(LEAK, "on")
+    await hass.async_block_till_done()
+    assert len(phone_calls) == 1
+    last = entry.runtime_data.history[0]
+    assert last["outcome"] == "sent_fallback"
+    assert last["targets"] == ["phone:mobile_app_phone"]

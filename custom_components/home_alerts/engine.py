@@ -272,12 +272,12 @@ class AlertEngine:
             )
             self._record(rule_id, title, message, "held", [])
             return "held"
-        targets = self.router.targets(destinations, priority)
-        sent = await self.router.async_send(targets, title, message, priority, tag)
+        sent, fallback = await self.router.async_route(destinations, title, message, priority, tag)
         if on_sent is not None:
             on_sent.sent_to = sent
-        self._record(rule_id, title, message, "sent" if sent else "no_target", sent)
-        return "sent" if sent else "no_target"
+        outcome = ("sent_fallback" if fallback else "sent") if sent else "no_target"
+        self._record(rule_id, title, message, outcome, sent)
+        return outcome
 
     def _drop_held(self, tag: str) -> None:
         self.held = [h for h in self.held if h["tag"] != tag]
@@ -287,9 +287,8 @@ class AlertEngine:
         held, self.held = self.held, []
         for item in held:
             cs = self.checks.get(item["tag"])
-            targets = self.router.targets(item["destinations"], item["priority"])
-            sent = await self.router.async_send(
-                targets, item["title"], item["message"], item["priority"], item["tag"]
+            sent, _ = await self.router.async_route(
+                item["destinations"], item["title"], item["message"], item["priority"], item["tag"]
             )
             if cs is not None:
                 cs.sent_to = sent
