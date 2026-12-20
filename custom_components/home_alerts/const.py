@@ -26,6 +26,7 @@ CONF_PRIORITY = "priority"
 CONF_DESTINATIONS = "destinations"
 CONF_COOLDOWN = "cooldown_minutes"
 CONF_CLEAR = "clear_when_resolved"
+CONF_GROUP = "group"
 
 # Conditions a check can use.
 COND_STATE = "state"

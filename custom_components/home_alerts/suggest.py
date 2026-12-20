@@ -19,6 +19,7 @@ from .const import (
     CONF_ENTITY_ID,
     CONF_FOR_MINUTES,
     CONF_MESSAGE,
+    CONF_PRIORITY,
     CONF_VALUE,
 )
 
@@ -230,6 +231,7 @@ def make_check(entity_id: str, template: Template) -> dict[str, Any]:
         CONF_VALUE: template.value,
         CONF_FOR_MINUTES: template.for_minutes,
         CONF_MESSAGE: template.message,
+        CONF_PRIORITY: template.priority,
     }
 
 

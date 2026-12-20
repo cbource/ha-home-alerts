@@ -28,6 +28,7 @@ from .const import (
     CONF_DESTINATIONS,
     CONF_ENTITY_ID,
     CONF_FOR_MINUTES,
+    CONF_GROUP,
     CONF_MESSAGE,
     CONF_PRIORITY,
     CONF_QUIET_END,
@@ -42,6 +43,7 @@ from .const import (
     SIGNAL_HISTORY,
     SUBENTRY_RULE,
 )
+from .group import resolve_group
 from .router import Router
 from .suggest import entity_name
 
@@ -53,7 +55,7 @@ class CheckState:
     """Runtime state of one check."""
 
     rule_id: str
-    index: int
+    key: str
     check: dict[str, Any]
     active: bool = False
     pending: CALLBACK_TYPE | None = None
@@ -62,7 +64,7 @@ class CheckState:
 
     @property
     def tag(self) -> str:
-        return f"{self.rule_id}_{self.index}"
+        return f"{self.rule_id}_{self.key}"
 
 
 def _parse_time(value: Any) -> time | None:
@@ -101,6 +103,7 @@ class AlertEngine:
         self.titles = {sid: sub.title for sid, sub in entry.subentries.items()}
         self.enabled: dict[str, bool] = dict.fromkeys(self.rules, True)
         self.checks: dict[str, CheckState] = {}
+        self.sizes: dict[str, int] = {}
         self.held: list[dict[str, Any]] = []
         self.history: list[dict[str, Any]] = []
         self._unsubs: list[Callable[[], None]] = []
@@ -112,8 +115,14 @@ class AlertEngine:
         """Start watching entities."""
         by_entity: dict[str, list[CheckState]] = {}
         for rule_id, rule in self.rules.items():
-            for index, check in enumerate(rule.get(CONF_CHECKS, [])):
-                cs = CheckState(rule_id, index, check)
+            checks = (
+                resolve_group(self.hass, rule[CONF_GROUP])
+                if rule.get(CONF_GROUP)
+                else rule.get(CONF_CHECKS, [])
+            )
+            self.sizes[rule_id] = len(checks)
+            for index, check in enumerate(checks):
+                cs = CheckState(rule_id, str(check.get("key") or index), check)
                 self.checks[cs.tag] = cs
                 by_entity.setdefault(check[CONF_ENTITY_ID], []).append(cs)
                 self._evaluate_initial(cs)
@@ -235,7 +244,7 @@ class AlertEngine:
         await self.async_deliver(
             title,
             message,
-            rule.get(CONF_PRIORITY, "normal"),
+            cs.check.get(CONF_PRIORITY) or rule.get(CONF_PRIORITY, "normal"),
             rule.get(CONF_DESTINATIONS) or [DEST_SMART],
             cs.tag,
             rule_id=cs.rule_id,

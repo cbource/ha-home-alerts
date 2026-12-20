@@ -67,4 +67,5 @@ class LastAlertSensor(SensorEntity):
             "history": self._engine.history,
             "held": len(self._engine.held),
             "pc_in_use": self._engine.router.pc_in_use(),
+            "watched": sum(self._engine.sizes.values()),
         }

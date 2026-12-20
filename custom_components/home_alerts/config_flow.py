@@ -32,6 +32,7 @@ from .const import (
     CONF_DESTINATIONS,
     CONF_ENTITY_ID,
     CONF_FOR_MINUTES,
+    CONF_GROUP,
     CONF_MESSAGE,
     CONF_PC_ACTIVE_ENTITY,
     CONF_PC_ACTIVE_STATE,
@@ -51,6 +52,17 @@ from .const import (
     PRIORITIES,
     PRIORITY_RANK,
     SUBENTRY_RULE,
+)
+from .group import (
+    CONF_AREAS,
+    CONF_EXCLUDE_LABELS,
+    CONF_KIND,
+    CONF_LABELS,
+    CONF_THRESHOLD,
+    GROUP_BATTERY,
+    GROUP_KINDS,
+    default_exclude_labels,
+    resolve_group,
 )
 from .suggest import Suggestion, async_suggest, entity_name
 
@@ -225,16 +237,21 @@ def _delivery_schema() -> vol.Schema:
 
 
 class RuleFlow(ConfigSubentryFlow):
-    """Wizard that creates one alert rule."""
+    """Wizard that creates or edits one alert rule."""
 
     def __init__(self) -> None:
         self._suggestions: list[Suggestion] = []
         self._checks: list[dict[str, Any]] = []
+        self._group: dict[str, Any] | None = None
         self._title = ""
         self._priority = "normal"
+        self._edit_index = 0
+        self._edited: list[dict[str, Any]] = []
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        return self.async_show_menu(step_id="user", menu_options=["device", "entity"])
+        return self.async_show_menu(
+            step_id="user", menu_options=["device", "entity", "group", "scan"]
+        )
 
     # -- from a device, with suggestions --------------------------------
 
@@ -260,20 +277,8 @@ class RuleFlow(ConfigSubentryFlow):
         )
         return self.async_show_form(step_id="device", data_schema=schema, errors=errors)
 
-    async def async_step_pick(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            chosen = set(user_input.get("suggestions") or [])
-            picked = [s for s in self._suggestions if s.key in chosen]
-            if picked:
-                self._checks = [dict(s.check) for s in picked]
-                self._priority = max((s.priority for s in picked), key=PRIORITY_RANK.__getitem__)
-                return await self.async_step_delivery()
-            errors["base"] = "pick_one"
-        default = [s.key for s in self._suggestions if PRIORITY_RANK[s.priority] >= 1] or [
-            self._suggestions[0].key
-        ]
-        schema = vol.Schema(
+    def _pick_schema(self, default: list[str]) -> vol.Schema:
+        return vol.Schema(
             {
                 vol.Required("suggestions", default=default): selector.SelectSelector(
                     selector.SelectSelectorConfig(
@@ -287,11 +292,72 @@ class RuleFlow(ConfigSubentryFlow):
                 )
             }
         )
+
+    def _take(self, user_input: dict[str, Any]) -> bool:
+        chosen = set(user_input.get("suggestions") or [])
+        picked = [s for s in self._suggestions if s.key in chosen]
+        if not picked:
+            return False
+        self._checks = [dict(s.check) for s in picked]
+        self._priority = max((s.priority for s in picked), key=PRIORITY_RANK.__getitem__)
+        return True
+
+    async def async_step_pick(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if self._take(user_input):
+                return await self.async_step_delivery()
+            errors["base"] = "pick_one"
+        default = [s.key for s in self._suggestions if PRIORITY_RANK[s.priority] >= 1] or [
+            self._suggestions[0].key
+        ]
         return self.async_show_form(
             step_id="pick",
-            data_schema=schema,
+            data_schema=self._pick_schema(default),
             errors=errors,
             description_placeholders={"device": self._title},
+        )
+
+    # -- whole-home scan -------------------------------------------------
+
+    def _covered(self) -> set[tuple[str, str, str]]:
+        covered: set[tuple[str, str, str]] = set()
+        for sub in self._get_entry().subentries.values():
+            for check in sub.data.get(CONF_CHECKS, []):
+                covered.add(
+                    (check[CONF_ENTITY_ID], check[CONF_CONDITION], str(check.get(CONF_VALUE)))
+                )
+        return covered
+
+    async def async_step_scan(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if self._take(user_input):
+                self._title = "Safety alerts"
+                return await self.async_step_delivery()
+            errors["base"] = "pick_one"
+        else:
+            covered = self._covered()
+            found: list[Suggestion] = []
+            for device in dr.async_get(self.hass).devices.values():
+                if device.disabled_by or device.entry_type is not None:
+                    continue
+                for sug in async_suggest(self.hass, device.id):
+                    key = (sug.entity_id, sug.check[CONF_CONDITION], str(sug.check[CONF_VALUE]))
+                    if (
+                        PRIORITY_RANK[sug.priority] >= PRIORITY_RANK["urgent"]
+                        and key not in covered
+                    ):
+                        found.append(sug)
+            if not found:
+                return self.async_abort(reason="nothing_to_add")
+            found.sort(key=lambda s: (-PRIORITY_RANK[s.priority], s.name))
+            self._suggestions = found[:200]
+        return self.async_show_form(
+            step_id="scan",
+            data_schema=self._pick_schema([s.key for s in self._suggestions]),
+            errors=errors,
+            description_placeholders={"count": str(len(self._suggestions))},
         )
 
     # -- any entity, custom condition ------------------------------------
@@ -303,13 +369,7 @@ class RuleFlow(ConfigSubentryFlow):
         if user_input is not None:
             condition = user_input[CONF_CONDITION]
             value = (user_input.get(CONF_VALUE) or "").strip()
-            if condition in (COND_STATE, COND_NOT_STATE, COND_ABOVE, COND_BELOW) and not value:
-                errors[CONF_VALUE] = "value_required"
-            elif condition in (COND_ABOVE, COND_BELOW):
-                try:
-                    float(value)
-                except ValueError:
-                    errors[CONF_VALUE] = "value_number"
+            errors = _value_errors(condition, value)
             if not errors:
                 check = {
                     CONF_ENTITY_ID: user_input[CONF_ENTITY_ID],
@@ -330,21 +390,79 @@ class RuleFlow(ConfigSubentryFlow):
                     CONDITIONS, key="condition"
                 ),
                 vol.Optional(CONF_VALUE): selector.TextSelector(),
-                vol.Required(CONF_FOR_MINUTES, default=0): selector.NumberSelector(
-                    selector.NumberSelectorConfig(
-                        min=0,
-                        max=1440,
-                        step=1,
-                        unit_of_measurement="min",
-                        mode=selector.NumberSelectorMode.BOX,
-                    )
-                ),
+                vol.Required(CONF_FOR_MINUTES, default=0): _minutes(),
                 vol.Optional(CONF_MESSAGE): selector.TextSelector(),
             }
         )
         if user_input is not None:
             schema = self.add_suggested_values_to_schema(schema, user_input)
         return self.async_show_form(step_id="entity", data_schema=schema, errors=errors)
+
+    # -- group rule ---------------------------------------------------------
+
+    def _group_schema(self) -> vol.Schema:
+        return vol.Schema(
+            {
+                vol.Required(CONF_KIND): _select(GROUP_KINDS, key="group_kind"),
+                vol.Required(CONF_THRESHOLD): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=1,
+                        max=99,
+                        step=1,
+                        unit_of_measurement="%",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(CONF_FOR_MINUTES): _minutes(),
+                vol.Optional(CONF_AREAS): selector.AreaSelector(
+                    selector.AreaSelectorConfig(multiple=True)
+                ),
+                vol.Optional(CONF_LABELS): selector.LabelSelector(
+                    selector.LabelSelectorConfig(multiple=True)
+                ),
+                vol.Optional(CONF_EXCLUDE_LABELS): selector.LabelSelector(
+                    selector.LabelSelectorConfig(multiple=True)
+                ),
+            }
+        )
+
+    @staticmethod
+    def _clean_group(user_input: dict[str, Any]) -> dict[str, Any]:
+        return {
+            CONF_KIND: user_input[CONF_KIND],
+            CONF_THRESHOLD: int(user_input.get(CONF_THRESHOLD) or 20),
+            CONF_FOR_MINUTES: int(user_input.get(CONF_FOR_MINUTES) or 0),
+            CONF_AREAS: list(user_input.get(CONF_AREAS) or []),
+            CONF_LABELS: list(user_input.get(CONF_LABELS) or []),
+            CONF_EXCLUDE_LABELS: list(user_input.get(CONF_EXCLUDE_LABELS) or []),
+        }
+
+    async def async_step_group(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            group = self._clean_group(user_input)
+            self._checks = resolve_group(self.hass, group)
+            if self._checks:
+                self._group = group
+                if group[CONF_KIND] == GROUP_BATTERY:
+                    self._title = f"Batteries below {group[CONF_THRESHOLD]} %"
+                    self._priority = "info"
+                else:
+                    self._title = f"Devices offline {group[CONF_FOR_MINUTES]} min"
+                    self._priority = "normal"
+                return await self.async_step_delivery()
+            errors["base"] = "group_empty"
+        defaults = {
+            CONF_KIND: GROUP_BATTERY,
+            CONF_THRESHOLD: 20,
+            CONF_FOR_MINUTES: 30,
+            CONF_EXCLUDE_LABELS: default_exclude_labels(self.hass),
+            **(user_input or {}),
+        }
+        schema = self.add_suggested_values_to_schema(self._group_schema(), defaults)
+        return self.async_show_form(step_id="group", data_schema=schema, errors=errors)
 
     # -- delivery (shared) -------------------------------------------------
 
@@ -369,7 +487,12 @@ class RuleFlow(ConfigSubentryFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         if user_input is not None:
-            data = {**self._clean(user_input), CONF_CHECKS: self._checks}
+            data = self._clean(user_input)
+            if self._group is not None:
+                data[CONF_GROUP] = self._group
+                data[CONF_CHECKS] = []
+            else:
+                data[CONF_CHECKS] = self._checks
             return self.async_create_entry(title=data[CONF_TITLE], data=data)
         schema = self.add_suggested_values_to_schema(_delivery_schema(), self._delivery_defaults())
         return self.async_show_form(
@@ -378,7 +501,16 @@ class RuleFlow(ConfigSubentryFlow):
             description_placeholders={"checks": str(len(self._checks))},
         )
 
+    # -- reconfigure ---------------------------------------------------------
+
     async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        subentry = self._get_reconfigure_subentry()
+        second = "edit_group" if subentry.data.get(CONF_GROUP) else "edit_checks"
+        return self.async_show_menu(step_id="reconfigure", menu_options=["edit_delivery", second])
+
+    async def async_step_edit_delivery(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         subentry = self._get_reconfigure_subentry()
@@ -389,8 +521,102 @@ class RuleFlow(ConfigSubentryFlow):
             )
         current = {**subentry.data, CONF_TITLE: subentry.data.get(CONF_TITLE, subentry.title)}
         schema = self.add_suggested_values_to_schema(_delivery_schema(), current)
-        return self.async_show_form(
-            step_id="reconfigure",
-            data_schema=schema,
-            description_placeholders={"checks": str(len(subentry.data.get(CONF_CHECKS, [])))},
+        return self.async_show_form(step_id="edit_delivery", data_schema=schema)
+
+    async def async_step_edit_group(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        subentry = self._get_reconfigure_subentry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            group = self._clean_group(user_input)
+            if resolve_group(self.hass, group):
+                return self.async_update_and_abort(
+                    self._get_entry(), subentry, data_updates={CONF_GROUP: group}
+                )
+            errors["base"] = "group_empty"
+        current = {**subentry.data[CONF_GROUP], **(user_input or {})}
+        schema = self.add_suggested_values_to_schema(self._group_schema(), current)
+        return self.async_show_form(step_id="edit_group", data_schema=schema, errors=errors)
+
+    async def async_step_edit_checks(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        subentry = self._get_reconfigure_subentry()
+        checks: list[dict[str, Any]] = list(subentry.data.get(CONF_CHECKS, []))
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            check = dict(checks[self._edit_index])
+            value = str(user_input.get(CONF_VALUE) or "").strip()
+            errors = {} if user_input.get("remove") else _value_errors(check[CONF_CONDITION], value)
+            if not errors:
+                if not user_input.get("remove"):
+                    if check[CONF_CONDITION] not in (COND_EVENT, "unavailable"):
+                        check[CONF_VALUE] = (
+                            float(value)
+                            if check[CONF_CONDITION] in (COND_ABOVE, COND_BELOW)
+                            else value
+                        )
+                    check[CONF_FOR_MINUTES] = int(user_input.get(CONF_FOR_MINUTES) or 0)
+                    check[CONF_PRIORITY] = user_input[CONF_PRIORITY]
+                    check[CONF_MESSAGE] = user_input.get(CONF_MESSAGE) or check.get(CONF_MESSAGE)
+                    self._edited.append(check)
+                self._edit_index += 1
+                if self._edit_index >= len(checks):
+                    if not self._edited:
+                        return self.async_abort(reason="all_removed")
+                    return self.async_update_and_abort(
+                        self._get_entry(), subentry, data_updates={CONF_CHECKS: self._edited}
+                    )
+        check = checks[self._edit_index]
+        current = {
+            CONF_VALUE: "" if check.get(CONF_VALUE) is None else str(check[CONF_VALUE]),
+            CONF_FOR_MINUTES: check.get(CONF_FOR_MINUTES, 0),
+            CONF_PRIORITY: check.get(CONF_PRIORITY) or subentry.data.get(CONF_PRIORITY, "normal"),
+            CONF_MESSAGE: check.get(CONF_MESSAGE, ""),
+            "remove": False,
+        }
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_VALUE): selector.TextSelector(),
+                vol.Required(CONF_FOR_MINUTES): _minutes(),
+                vol.Required(CONF_PRIORITY): _select(PRIORITIES, key="priority"),
+                vol.Optional(CONF_MESSAGE): selector.TextSelector(),
+                vol.Required("remove"): selector.BooleanSelector(),
+            }
         )
+        schema = self.add_suggested_values_to_schema(schema, current)
+        return self.async_show_form(
+            step_id="edit_checks",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={
+                "entity": entity_name(self.hass, check[CONF_ENTITY_ID]),
+                "condition": describe(check),
+                "number": str(self._edit_index + 1),
+                "total": str(len(checks)),
+            },
+        )
+
+
+def _minutes() -> selector.Selector:
+    return selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=0,
+            max=1440,
+            step=1,
+            unit_of_measurement="min",
+            mode=selector.NumberSelectorMode.BOX,
+        )
+    )
+
+
+def _value_errors(condition: str, value: str) -> dict[str, str]:
+    if condition in (COND_STATE, COND_NOT_STATE, COND_ABOVE, COND_BELOW) and not value:
+        return {CONF_VALUE: "value_required"}
+    if condition in (COND_ABOVE, COND_BELOW):
+        try:
+            float(value)
+        except ValueError:
+            return {CONF_VALUE: "value_number"}
+    return {}

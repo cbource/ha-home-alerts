@@ -69,10 +69,12 @@
       "step": {
         "user": {
           "title": "New alert rule",
-          "description": "Start from a device to get suggestions, or pick any entity and set your own condition.",
+          "description": "Start from a device to get suggestions, pick any entity, cover many devices with one rule, or let Home Alerts scan your home.",
           "menu_options": {
             "device": "From a device (suggested alerts)",
-            "entity": "Any entity (custom condition)"
+            "entity": "Any entity (custom condition)",
+            "group": "Many devices at once (all batteries, any device offline)",
+            "scan": "Scan my home for important alerts not set up yet"
           }
         },
         "device": {
@@ -106,7 +108,7 @@
         },
         "delivery": {
           "title": "How to notify",
-          "description": "This rule has {checks} check(s).",
+          "description": "This rule watches {checks} entity/entities. Each suggested alert keeps its own priority; this one is the default.",
           "data": {
             "title": "Notification title",
             "priority": "Priority",
@@ -119,9 +121,39 @@
             "destinations": "Smart sends to the PC while it is in use (unlocked), otherwise to the phones. Critical always reaches the phones too."
           }
         },
+        "group": {
+          "title": "Rule for many devices",
+          "description": "Covers every matching entity now and new ones later. Devices with an excluded label are skipped.",
+          "data": {
+            "kind": "Type",
+            "threshold": "Battery below",
+            "for_minutes": "Only if it lasts (minutes)",
+            "areas": "Only these areas (optional)",
+            "labels": "Only with these labels (optional)",
+            "exclude_labels": "Skip devices with these labels"
+          },
+          "data_description": {
+            "threshold": "Used by the battery rule only.",
+            "for_minutes": "For 'device offline', how long it must be unavailable before you are told."
+          }
+        },
+        "scan": {
+          "title": "Important alerts not set up yet",
+          "description": "Found {count} critical or urgent alerts that no rule covers. Untick any you do not want; the rest become one rule, each alert keeping its own priority.",
+          "data": {
+            "suggestions": "Alerts"
+          }
+        },
         "reconfigure": {
+          "title": "Change this rule",
+          "menu_options": {
+            "edit_delivery": "How to notify (title, priority, send to, cooldown)",
+            "edit_checks": "The alerts (value, timing, message, priority, remove)",
+            "edit_group": "Which devices it covers"
+          }
+        },
+        "edit_delivery": {
           "title": "Change how to notify",
-          "description": "This rule has {checks} check(s).",
           "data": {
             "title": "Notification title",
             "priority": "Priority",
@@ -133,16 +165,46 @@
             "priority": "Info is silent, Normal is a usual notification, Urgent breaks through Focus (iPhone time-sensitive), Critical sounds even on silent.",
             "destinations": "Smart sends to the PC while it is in use (unlocked), otherwise to the phones. Critical always reaches the phones too."
           }
+        },
+        "edit_group": {
+          "title": "Change which devices it covers",
+          "description": "Covers every matching entity now and new ones later. Devices with an excluded label are skipped.",
+          "data": {
+            "kind": "Type",
+            "threshold": "Battery below",
+            "for_minutes": "Only if it lasts (minutes)",
+            "areas": "Only these areas (optional)",
+            "labels": "Only with these labels (optional)",
+            "exclude_labels": "Skip devices with these labels"
+          },
+          "data_description": {
+            "threshold": "Used by the battery rule only.",
+            "for_minutes": "For 'device offline', how long it must be unavailable before you are told."
+          }
+        },
+        "edit_checks": {
+          "title": "Alert {number} of {total}: {entity}",
+          "description": "Currently: {condition}. Message can use {name}, {state} and {unit}.",
+          "data": {
+            "value": "Value",
+            "for_minutes": "Only if it lasts (minutes)",
+            "priority": "Priority",
+            "message": "Message",
+            "remove": "Remove this alert"
+          }
         }
       },
       "error": {
         "no_suggestions": "Nothing to suggest for this device. Try 'Show every entity' or use 'Any entity'.",
         "pick_one": "Pick at least one alert.",
         "value_required": "This condition needs a value.",
-        "value_number": "Above/below need a number."
+        "value_number": "Above/below need a number.",
+        "group_empty": "Nothing matches. Widen the areas or labels."
       },
       "abort": {
-        "reconfigure_successful": "Rule updated."
+        "reconfigure_successful": "Rule updated.",
+        "nothing_to_add": "Every critical and urgent alert Home Alerts knows about is already set up.",
+        "all_removed": "You removed every alert; nothing was saved. Delete the rule instead."
       }
     }
   },
@@ -171,6 +233,12 @@
         "below": "Below",
         "unavailable": "Unavailable",
         "event": "Any new event (doorbell, button)"
+      }
+    },
+    "group_kind": {
+      "options": {
+        "battery_low": "Battery low",
+        "offline": "Device offline"
       }
     }
   },

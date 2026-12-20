@@ -5,14 +5,24 @@ from __future__ import annotations
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.core import (
+    Event,
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_DESTINATIONS,
+    CONF_GROUP,
     CONF_MESSAGE,
     CONF_PRIORITY,
     CONF_TITLE,
@@ -74,7 +84,43 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeAlertsConfigEntry) -
     engine.async_start()
     entry.async_on_unload(engine.async_stop)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
+    if any(rule.get(CONF_GROUP) for rule in engine.rules.values()):
+        entry.async_on_unload(_reload_on_new_entities(hass, entry))
     return True
+
+
+RELOAD_DELAY = 60
+
+
+@callback
+def _reload_on_new_entities(hass: HomeAssistant, entry: HomeAlertsConfigEntry):
+    """Group rules pick up new devices: reload a minute after entities are added."""
+    pending = None
+
+    @callback
+    def _reload(_now) -> None:
+        nonlocal pending
+        pending = None
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    @callback
+    def _created(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        nonlocal pending
+        if event.data["action"] != "create":
+            return
+        if pending:
+            pending()
+        pending = async_call_later(hass, RELOAD_DELAY, _reload)
+
+    unsub = hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _created)
+
+    @callback
+    def _stop() -> None:
+        unsub()
+        if pending:
+            pending()
+
+    return _stop
 
 
 async def _async_reload(hass: HomeAssistant, entry: HomeAlertsConfigEntry) -> None:

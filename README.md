@@ -8,6 +8,9 @@ Home Assistant integration that turns the devices you already have into useful n
 - **Smart routing.** Send to your PC while it is in use (for example the go-hass-agent screen-lock sensor), otherwise to your phones. Critical alerts always reach the phones too. Or pick phones, PC or Home Assistant notifications explicitly.
 - **Quiet hours.** Lower-priority alerts wait until quiet hours end and are dropped if they stop being true.
 - **Cooldown and auto-clear.** No repeats within the cooldown; the phone notification disappears when the problem is gone.
+- **One rule for many devices.** "Any battery below 20 %" or "any device offline for 30 minutes", optionally limited to areas or labels, skipping devices labelled `intentionally_offline`. New devices are picked up automatically.
+- **Scan my home.** Lists every critical or urgent alert (leak, smoke, gas, lock jammed, doorbell…) that no rule covers yet, and adds the ones you keep as one rule.
+- **Edit later.** Change an alert's value, timing, message or priority, or remove it; each alert keeps its own priority.
 - **`home_alerts.send` action** so existing automations use the same routing.
 - One switch per rule to mute it, and a "Last alert" sensor with the last 20 alerts.
 

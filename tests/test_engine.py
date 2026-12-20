@@ -219,3 +219,105 @@ async def test_smart_falls_back_to_phone_when_pc_fails(hass, make_entry, phone_c
     last = entry.runtime_data.history[0]
     assert last["outcome"] == "sent_fallback"
     assert last["targets"] == ["phone:mobile_app_phone"]
+
+
+async def _battery_device(hass, name: str, labels: set[str] | None = None) -> str:
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    owner = MockConfigEntry(domain="test")
+    owner.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=owner.entry_id, identifiers={("test", name)}, name=name
+    )
+    if labels:
+        dr.async_get(hass).async_update_device(device.id, labels=labels)
+    ent = er.async_get(hass).async_get_or_create(
+        "sensor",
+        "test",
+        f"{name}_bat",
+        device_id=device.id,
+        original_device_class="battery",
+        suggested_object_id=f"{name}_battery",
+    )
+    return ent.entity_id
+
+
+def _group_rule(kind="battery_low", minutes=0, **extra):
+    from homeassistant.config_entries import ConfigSubentryData
+
+    return ConfigSubentryData(
+        data={
+            "title": "Batteries",
+            "priority": "info",
+            "destinations": ["phone"],
+            "cooldown_minutes": 0,
+            "clear_when_resolved": True,
+            "checks": [],
+            "group": {
+                "kind": kind,
+                "threshold": 20,
+                "for_minutes": minutes,
+                "exclude_labels": ["intentionally_offline"],
+                **extra,
+            },
+        },
+        subentry_id="grp",
+        subentry_type="rule",
+        title="Batteries",
+        unique_id=None,
+    )
+
+
+async def test_group_battery_rule(hass, make_entry, phone_calls, pc_calls) -> None:
+    from homeassistant.helpers import label_registry as lr
+
+    lr.async_get(hass).async_create("intentionally_offline")
+    a = await _battery_device(hass, "remote")
+    b = await _battery_device(hass, "spare", labels={"intentionally_offline"})
+    hass.states.async_set(a, "80", {"unit_of_measurement": "%"})
+    hass.states.async_set(b, "80", {"unit_of_measurement": "%"})
+    entry = await make_entry([_group_rule()])
+    assert entry.runtime_data.sizes["grp"] == 1
+    hass.states.async_set(b, "5", {"unit_of_measurement": "%"})
+    hass.states.async_set(a, "12", {"unit_of_measurement": "%", "friendly_name": "Remote"})
+    await hass.async_block_till_done()
+    assert len(phone_calls) == 1
+    assert phone_calls[0].data["message"] == "Remote: battery at 12%"
+    assert phone_calls[0].data["data"]["push"]["interruption-level"] == "passive"
+    assert phone_calls[0].data["data"]["tag"] == f"grp_{a}"
+
+
+async def test_group_offline_rule(hass, make_entry, phone_calls, pc_calls) -> None:
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    owner = MockConfigEntry(domain="test")
+    owner.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=owner.entry_id, identifiers={("test", "plug")}, name="Desk plug"
+    )
+    reg = er.async_get(hass)
+    reg.async_get_or_create("button", "test", "id", device_id=device.id)
+    sw = reg.async_get_or_create("switch", "test", "sw", device_id=device.id).entity_id
+    hass.states.async_set(sw, "on")
+    entry = await make_entry([_group_rule(kind="offline", minutes=30)])
+    assert entry.runtime_data.sizes["grp"] == 1
+    hass.states.async_set(sw, "unavailable")
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=31))
+    await hass.async_block_till_done()
+    assert phone_calls[0].data["message"] == "Desk plug has been offline for 30 minutes"
+
+
+async def test_group_reloads_when_entities_are_added(hass, make_entry, phone_calls, pc_calls):
+    a = await _battery_device(hass, "remote")
+    entry = await make_entry([_group_rule()])
+    assert entry.runtime_data.sizes["grp"] == 1
+    await _battery_device(hass, "new")
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
+    await hass.async_block_till_done()
+    assert entry.runtime_data.sizes["grp"] == 2
+    assert a
