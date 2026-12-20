@@ -1,0 +1,37 @@
+send:
+  fields:
+    message:
+      required: true
+      example: "The dishwasher has finished"
+      selector:
+        text:
+          multiline: true
+    title:
+      example: "Kitchen"
+      selector:
+        text:
+    priority:
+      default: normal
+      selector:
+        select:
+          translation_key: priority
+          options:
+            - info
+            - normal
+            - urgent
+            - critical
+    destinations:
+      default:
+        - smart
+      selector:
+        select:
+          translation_key: destination
+          multiple: true
+          options:
+            - smart
+            - phone
+            - pc
+            - in_app
+    tag:
+      selector:
+        text:

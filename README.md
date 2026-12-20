@@ -1,0 +1,30 @@
+# Home Alerts
+
+Home Assistant integration that turns the devices you already have into useful notifications, without writing automations.
+
+- **Start from a device.** Pick a device and get suggested alerts for it (water detected, door left open, battery low, lock jammed, doorbell, offline…). Settings and diagnostic entities stay hidden unless they matter.
+- **Or any entity.** Is / is not / above / below / unavailable / any new event, optionally only if it lasts N minutes.
+- **Priorities.** Info (silent), Normal, Urgent (breaks through iPhone Focus), Critical (sounds even on silent).
+- **Smart routing.** Send to your PC while it is in use (for example the go-hass-agent screen-lock sensor), otherwise to your phones. Critical alerts always reach the phones too. Or pick phones, PC or Home Assistant notifications explicitly.
+- **Quiet hours.** Lower-priority alerts wait until quiet hours end and are dropped if they stop being true.
+- **Cooldown and auto-clear.** No repeats within the cooldown; the phone notification disappears when the problem is gone.
+- **`home_alerts.send` action** so existing automations use the same routing.
+- One switch per rule to mute it, and a "Last alert" sensor with the last 20 alerts.
+
+## Install
+
+Copy `custom_components/home_alerts` into your `config/custom_components`, restart, then **Settings → Devices & services → Add integration → Home Alerts**. Add rules with **Add alert rule** on the integration page.
+
+Requires Home Assistant 2026.10 or later.
+
+## Develop
+
+```
+pip install -r requirements_test.txt
+ruff check . && ruff format --check .
+pytest --cov
+```
+
+## License
+
+MIT

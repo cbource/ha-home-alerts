@@ -1,0 +1,202 @@
+"""Rules firing, routing, cooldown, quiet hours, clearing and the send action."""
+
+from datetime import timedelta
+from unittest.mock import patch
+
+from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+from custom_components.home_alerts.const import DOMAIN
+from custom_components.home_alerts.engine import in_quiet_hours
+
+from .conftest import PC_LOCK, check, rule
+
+LEAK = "binary_sensor.kitchen_leak"
+
+
+async def test_fires_to_phone_when_pc_locked(hass, make_entry, phone_calls, pc_calls) -> None:
+    hass.states.async_set(PC_LOCK, "off")
+    hass.states.async_set(LEAK, "off", {"friendly_name": "Kitchen leak"})
+    await make_entry([rule([check(LEAK)], priority="normal")])
+    hass.states.async_set(LEAK, "on", {"friendly_name": "Kitchen leak"})
+    await hass.async_block_till_done()
+    assert len(phone_calls) == 1 and not pc_calls
+    data = phone_calls[0].data
+    assert data["message"] == "Kitchen leak: water"
+    assert data["title"] == "Kitchen leak"
+    assert data["data"]["push"]["interruption-level"] == "active"
+
+
+async def test_smart_goes_to_pc_when_unlocked(hass, make_entry, phone_calls, pc_calls) -> None:
+    hass.states.async_set(PC_LOCK, "on")
+    hass.states.async_set(LEAK, "off")
+    await make_entry([rule([check(LEAK)], priority="normal")])
+    hass.states.async_set(LEAK, "on")
+    await hass.async_block_till_done()
+    assert len(pc_calls) == 1 and not phone_calls
+    assert "data" not in pc_calls[0].data
+
+
+async def test_critical_reaches_phone_even_at_pc(hass, make_entry, phone_calls, pc_calls) -> None:
+    hass.states.async_set(PC_LOCK, "on")
+    hass.states.async_set(LEAK, "off")
+    await make_entry([rule([check(LEAK)], priority="critical")])
+    hass.states.async_set(LEAK, "on")
+    await hass.async_block_till_done()
+    assert len(pc_calls) == 1 and len(phone_calls) == 1
+    push = phone_calls[0].data["data"]["push"]
+    assert push["interruption-level"] == "critical" and push["sound"]["critical"] == 1
+
+
+async def test_for_minutes_and_clear(hass, make_entry, phone_calls, pc_calls) -> None:
+    door = "binary_sensor.back_door"
+    hass.states.async_set(door, "off")
+    await make_entry([rule([check(door, minutes=10, message="{name} open")], priority="normal")])
+    hass.states.async_set(door, "on")
+    await hass.async_block_till_done()
+    assert not phone_calls
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
+    await hass.async_block_till_done()
+    assert len(phone_calls) == 1
+    tag = phone_calls[0].data["data"]["tag"]
+    hass.states.async_set(door, "off")
+    await hass.async_block_till_done()
+    assert phone_calls[1].data == {"message": "clear_notification", "data": {"tag": tag}}
+
+
+async def test_short_blip_does_not_fire(hass, make_entry, phone_calls, pc_calls) -> None:
+    door = "binary_sensor.back_door"
+    hass.states.async_set(door, "off")
+    await make_entry([rule([check(door, minutes=10)], priority="normal")])
+    hass.states.async_set(door, "on")
+    await hass.async_block_till_done()
+    hass.states.async_set(door, "off")
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
+    await hass.async_block_till_done()
+    assert not phone_calls
+
+
+async def test_cooldown(hass, make_entry, phone_calls, pc_calls) -> None:
+    hass.states.async_set(LEAK, "off")
+    entry = await make_entry([rule([check(LEAK)], priority="normal", cooldown=30)])
+    for _ in range(2):
+        hass.states.async_set(LEAK, "on")
+        await hass.async_block_till_done()
+        hass.states.async_set(LEAK, "off")
+        await hass.async_block_till_done()
+    sends = [c for c in phone_calls if c.data["message"] != "clear_notification"]
+    assert len(sends) == 1
+    assert entry.runtime_data.history[0]["outcome"] in ("cooldown",)
+
+
+async def test_already_true_at_startup_is_not_resent(hass, make_entry, phone_calls, pc_calls):
+    hass.states.async_set(LEAK, "on")
+    await make_entry([rule([check(LEAK)])])
+    await hass.async_block_till_done()
+    assert not phone_calls
+
+
+async def test_quiet_hours_hold_then_flush(hass, make_entry, phone_calls, pc_calls) -> None:
+    hass.states.async_set(LEAK, "off")
+    with patch("custom_components.home_alerts.engine.AlertEngine._quiet_now", return_value=True):
+        entry = await make_entry(
+            [rule([check(LEAK)], priority="normal")], quiet_start="23:00:00", quiet_end="07:00:00"
+        )
+        hass.states.async_set(LEAK, "on")
+        await hass.async_block_till_done()
+        assert not phone_calls
+        assert entry.runtime_data.held
+    await entry.runtime_data._flush_held()
+    assert len(phone_calls) == 1
+    assert not entry.runtime_data.held
+
+
+async def test_quiet_hours_let_critical_through(hass, make_entry, phone_calls, pc_calls) -> None:
+    hass.states.async_set(LEAK, "off")
+    with patch("custom_components.home_alerts.engine.AlertEngine._quiet_now", return_value=True):
+        await make_entry(
+            [rule([check(LEAK)], priority="critical")], quiet_start="23:00:00", quiet_end="07:00:00"
+        )
+        hass.states.async_set(LEAK, "on")
+        await hass.async_block_till_done()
+    assert len(phone_calls) == 1
+
+
+def test_quiet_window() -> None:
+    from datetime import time
+
+    assert in_quiet_hours(time(23, 30), time(23), time(7))
+    assert in_quiet_hours(time(6, 59), time(23), time(7))
+    assert not in_quiet_hours(time(12), time(23), time(7))
+    assert in_quiet_hours(time(13), time(12), time(14))
+    assert not in_quiet_hours(time(13), None, time(14))
+
+
+async def test_disabled_rule_switch(hass, make_entry, phone_calls, pc_calls) -> None:
+    hass.states.async_set(LEAK, "off")
+    await make_entry([rule([check(LEAK)])])
+    switch = next(s.entity_id for s in hass.states.async_all("switch"))
+    await hass.services.async_call("switch", "turn_off", {"entity_id": switch}, blocking=True)
+    hass.states.async_set(LEAK, "on")
+    await hass.async_block_till_done()
+    assert not phone_calls
+
+
+async def test_event_doorbell(hass, make_entry, phone_calls, pc_calls) -> None:
+    bell = "event.doorbell"
+    hass.states.async_set(bell, "2026-12-20T10:00:00")
+    await make_entry(
+        [
+            rule(
+                [check(bell, condition="event", value=None, message="Someone is at the door")],
+                priority="urgent",
+                cooldown=0,
+            )
+        ]
+    )
+    hass.states.async_set(bell, "2026-12-20T10:05:00")
+    await hass.async_block_till_done()
+    hass.states.async_set(bell, "2026-12-20T10:06:00")
+    await hass.async_block_till_done()
+    assert len(phone_calls) == 2
+    assert phone_calls[0].data["data"]["push"]["interruption-level"] == "time-sensitive"
+
+
+async def test_in_app_and_dismiss(hass, make_entry, setup_component, phone_calls, pc_calls):
+    hass.states.async_set(LEAK, "off")
+    await make_entry([rule([check(LEAK)], destinations=["in_app"])])
+    hass.states.async_set(LEAK, "on")
+    await hass.async_block_till_done()
+    from homeassistant.components import persistent_notification as pn
+
+    notes = pn._async_get_or_create_notifications(hass)
+    assert any(k.startswith("home_alerts_") for k in notes)
+    hass.states.async_set(LEAK, "off")
+    await hass.async_block_till_done()
+    assert not any(k.startswith("home_alerts_") for k in notes)
+
+
+async def test_send_action_and_sensor(hass, make_entry, phone_calls, pc_calls) -> None:
+    hass.states.async_set(PC_LOCK, "on")
+    await make_entry([])
+    result = await hass.services.async_call(
+        DOMAIN,
+        "send",
+        {"message": "Dishwasher done", "priority": "info"},
+        blocking=True,
+        return_response=True,
+    )
+    assert result == {"outcome": "sent", "targets": ["pc:mobile_app_desktop"]}
+    sensor = next(s for s in hass.states.async_all("sensor"))
+    assert sensor.state == "sent: Dishwasher done"
+    assert sensor.attributes["pc_in_use"] is True
+
+
+async def test_missing_service_is_skipped(hass: HomeAssistant, make_entry) -> None:
+    hass.states.async_set(LEAK, "off")
+    entry = await make_entry([rule([check(LEAK)])])
+    hass.states.async_set(LEAK, "on")
+    await hass.async_block_till_done()
+    assert entry.runtime_data.history[0]["outcome"] == "no_target"
