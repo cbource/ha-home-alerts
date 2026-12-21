@@ -288,7 +288,7 @@ class HomeAlertsPanel extends HTMLElement {
     const tiles = el("div", { class: "tiles" },
       this._tile(String(sentToday), "today"),
       this._tile(String(data.stats.total), "14 days"),
-      this._tile(String(data.rules.length), "rules"),
+      this._tile(String(data.rules.length + (data.automations || []).length), "rules"),
       this._tile(String(watched), "watched"),
     );
     if (data.held) tiles.append(this._tile(String(data.held), "held"));
@@ -308,7 +308,7 @@ class HomeAlertsPanel extends HTMLElement {
       now: data.active.length,
       recommended: this._recs ? this._recs.groups.length
         + this._recs.categories.reduce((s, c) => s + c.items.length, 0) : null,
-      rules: data.rules.length,
+      rules: data.rules.length + (data.automations || []).length,
     };
     const bar = el("nav", { class: "tabs" });
     for (const [id, label, ic] of TABS) {
@@ -539,7 +539,7 @@ class HomeAlertsPanel extends HTMLElement {
   async _convert(auto, undo = false) {
     const question = undo
       ? `Put "${auto.name}" back the way it was?`
-      : `Convert "${auto.name}"? Its phone/PC notifications will go through Home Alerts. Everything else stays the same, and you can undo this.`;
+      : `Convert "${auto.name}"? The automation stays on and keeps doing everything it does now; only its notifications to your phones/PC are changed to go through Home Alerts (routing, priority, quiet hours, history). You can undo this.`;
     if (!confirm(question)) return;
     this._busyAuto = auto.entity_id;
     this._render();
@@ -741,7 +741,7 @@ class HomeAlertsPanel extends HTMLElement {
       pill(auto.priority),
       el("span", { class: "chip" }, el("span", { text: auto.enabled ? "On" : "Off" })), select));
     body.append(el("p", { class: "dlg-desc",
-      text: "This is a Home Assistant automation that sends its notification through Home Alerts, so it follows Smart routing, priorities and quiet hours. Its triggers and other steps are edited in the automation editor." }));
+      text: "This is a Home Assistant automation that sends its notification through Home Alerts, so it follows Smart routing, priorities and quiet hours. Its triggers and other steps are edited in the automation editor. Keep it on: turning it off stops the whole automation, not just the notification." }));
     if (auto.description) body.append(el("p", { class: "dlg-desc", text: auto.description }));
     body.append(el("h2", { class: "section", text: "Runs when" }));
     const when = el("ul", { class: "logic" });
