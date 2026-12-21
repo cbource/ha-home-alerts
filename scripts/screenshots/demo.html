@@ -87,9 +87,10 @@ const overview = {
     { id: "r4", title: "Washing machine: Finished", enabled: false, switch: "switch.r4", watched: 1, group: false, priority: "info", destinations: ["phone", "pc"], category: "devices" },
     { id: "r5", title: "Any battery below 20 %", enabled: true, switch: "switch.r5", watched: 23, group: true, priority: "info", destinations: ["smart"], category: "maintenance" },
     { id: "r6", title: "Any device offline for 30 min", enabled: true, switch: "switch.r6", watched: 41, group: true, priority: "normal", destinations: ["smart", "in_app"], category: "maintenance" },
+    { id: "r7", title: "Nursery: crying detected", enabled: true, switch: "switch.r7", watched: 1, group: false, priority: "urgent", destinations: ["smart"], category: "security", from_automation: "automation.baby_monitor" },
   ],
   automations: [
-    { entity_id: "automation.baby_monitor", id: "1", title: "Nursery: crying detected", description: "", enabled: true, converted: true, category: "security", category_chosen: true, priority: "urgent", destinations: ["smart"], triggers: ["Nursery camera crying sound changes to on for 2 seconds"], sends: [{ title: "Nursery", message: "The baby is crying", priority: "urgent", destinations: ["smart"] }], last_triggered: ago(300) },
+    { entity_id: "automation.garage", id: "4", title: "Garage open after sunset", description: "", enabled: true, converted: true, category: "openings", category_chosen: false, priority: "normal", destinations: ["smart"], triggers: ["Sunset", "Garage door changes to open"], sends: [{ title: "Garage", message: "The garage is still open", priority: "normal", destinations: ["smart"] }], last_triggered: ago(86400), rule_ready: false, rule_reason: "it has conditions", rule_notes: [] },
   ],
   active: [
     { tag: "a1", rule: "Safety: Water detected, Smoke detected", entity_id: "binary_sensor.kitchen_leak", name: "Water detected · Kitchen leak sensor (Kitchen)", priority: "critical", acked: false, notified: true },
@@ -167,9 +168,9 @@ const ruleInfo = {
 };
 
 const automations = [
-  { entity_id: "automation.front_door", name: "Front door unlocked or left open", id: "2", editable: true, converted: false, enabled: true, replaced: 2, sends: 1, priority: "urgent", kept: ["notify.mobile_app_partner_phone"], notes: [] },
-  { entity_id: "automation.alarm", name: "Alarm triggered while away", id: "3", editable: true, converted: false, enabled: true, replaced: 3, sends: 1, priority: "critical", kept: [], notes: [] },
-  { entity_id: "automation.baby_monitor", name: "Nursery: crying detected", id: "1", editable: true, converted: true, enabled: true, replaced: 0, sends: 0, priority: "urgent", kept: ["notify.mobile_app_partner_phone"], notes: [] },
+  { entity_id: "automation.front_door", name: "Front door unlocked or left open", id: "2", editable: true, converted: false, enabled: true, replaced: 2, sends: 1, priority: "urgent", kept: ["notify.mobile_app_partner_phone"], notes: [], rule_ready: false, rule_reason: "it has conditions" },
+  { entity_id: "automation.alarm", name: "Alarm triggered while away", id: "3", editable: true, converted: false, enabled: true, replaced: 3, sends: 1, priority: "critical", kept: [], notes: [], rule_ready: true, rule_keeps: false, rule_notes: [] },
+  { entity_id: "automation.baby_monitor", name: "Nursery: crying detected", id: "1", editable: true, converted: true, to_rule: true, rule_id: "r7", enabled: true, replaced: 0, sends: 0, priority: "urgent", kept: [], notes: [] },
   { entity_id: "automation.legacy", name: "Garage left open (YAML)", id: null, editable: false, converted: false, enabled: true, replaced: 1, sends: 1, priority: "normal", kept: [], notes: [] },
 ];
 

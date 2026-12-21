@@ -209,9 +209,33 @@ def async_scan(hass: HomeAssistant, engine: Any) -> list[dict[str, Any]]:
     converted: dict[str, Any] = engine.prefs.setdefault("converted", {})
     stale = []
     found: list[dict[str, Any]] = []
+    to_rule: dict[str, Any] = engine.prefs.get(PREF, {})
     for entity in automation_entities(hass):
         raw = getattr(entity, "raw_config", None)
         if not isinstance(raw, dict):
+            continue
+        state = hass.states.get(entity.entity_id)
+        if entity.entity_id in to_rule:
+            found.append(
+                {
+                    "entity_id": entity.entity_id,
+                    "name": raw.get("alias") or entity.entity_id,
+                    "id": raw.get("id"),
+                    "editable": True,
+                    "converted": True,
+                    "to_rule": True,
+                    "rule_id": to_rule[entity.entity_id]["rule_id"],
+                    "enabled": state is not None and state.state == "on",
+                    "replaced": 0,
+                    "sends": 0,
+                    "priority": "normal",
+                    "kept": [],
+                    "notes": [],
+                    "rule_ready": False,
+                    "rule_reason": None,
+                    "rule_notes": [],
+                }
+            )
             continue
         result = convert(raw, router.phones, router.pc)
         done = entity.entity_id in converted
@@ -222,8 +246,13 @@ def async_scan(hass: HomeAssistant, engine: Any) -> list[dict[str, Any]]:
         if not result.replaced and not done:
             continue
         state = hass.states.get(entity.entity_id)
+        plan = analyse(raw, router.phones, router.pc)
         found.append(
             {
+                "rule_ready": plan["ready"] and bool(raw.get("id")),
+                "rule_reason": plan["reason"],
+                "rule_notes": plan["notes"],
+                "rule_keeps": plan.get("keeps_running", True),
                 "entity_id": entity.entity_id,
                 "name": raw.get("alias") or entity.entity_id,
                 "id": raw.get("id"),
@@ -242,6 +271,16 @@ def async_scan(hass: HomeAssistant, engine: Any) -> list[dict[str, Any]]:
     if stale:
         engine.async_save_prefs()
     return sorted(found, key=lambda a: (a["converted"], str(a["name"]).lower()))
+
+
+def analyse(raw: dict[str, Any], phones: list[str], pc: str | None) -> dict[str, Any]:
+    """Late import: torule imports this module."""
+    from .torule import analyse as _analyse
+
+    return _analyse(raw, phones, pc)
+
+
+PREF = "rule_converted"
 
 
 def async_prepare(

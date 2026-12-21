@@ -155,6 +155,10 @@ class AlertEngine:
         """Save dismissed recommendations and converted automations."""
         self._prefs_store.async_delay_save(lambda: self.prefs, 1)
 
+    async def async_flush_prefs(self) -> None:
+        """Write the preferences now: a reload must not read an old copy."""
+        await self._prefs_store.async_save(self.prefs)
+
     @callback
     def async_start(self) -> None:
         """Start watching entities."""

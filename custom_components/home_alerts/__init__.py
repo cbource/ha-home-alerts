@@ -149,6 +149,7 @@ async def _async_reload(hass: HomeAssistant, entry: HomeAlertsConfigEntry) -> No
 
 async def async_unload_entry(hass: HomeAssistant, entry: HomeAlertsConfigEntry) -> bool:
     """Unload a config entry."""
+    await entry.runtime_data.async_flush_prefs()
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         remove_panel(hass)

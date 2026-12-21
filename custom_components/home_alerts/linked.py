@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import copy
 from collections import Counter
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_ENTITY_ID, PRIORITY_RANK
-from .convert import SEND_ACTION, _action, automation_entities
+from .convert import SEND_ACTION, _action, analyse, automation_entities
 from .naming import CATEGORIES, KIND_CATEGORY, template_for
 from .suggest import entity_name
 
@@ -113,6 +114,7 @@ def async_linked(hass: HomeAssistant, engine: Any) -> list[dict[str, Any]]:
             triggers = [triggers]
         state = hass.states.get(entity.entity_id)
         category = chosen.get(entity.entity_id)
+        plan = analyse(raw, engine.router.phones, engine.router.pc)
         result.append(
             {
                 "entity_id": entity.entity_id,
@@ -130,6 +132,10 @@ def async_linked(hass: HomeAssistant, engine: Any) -> list[dict[str, Any]]:
                 "destinations": sorted({d for s in sends for d in s["destinations"]}),
                 "sends": sends,
                 "triggers": [describe_trigger(hass, t) for t in triggers],
+                "rule_ready": plan["ready"] and bool(raw.get("id")),
+                "rule_reason": plan["reason"],
+                "rule_notes": plan["notes"],
+                "rule_keeps": plan.get("keeps_running", True),
             }
         )
     return sorted(result, key=lambda a: a["title"].lower())
@@ -143,3 +149,30 @@ def set_category(engine: Any, entity_id: str, category: str | None) -> None:
     else:
         chosen.pop(entity_id, None)
     engine.async_save_prefs()
+
+
+def apply_sends(raw: dict[str, Any], sends: list[dict[str, Any]]) -> dict[str, Any]:
+    """The automation with its home_alerts.send steps changed, in order."""
+    new = copy.deepcopy(raw)
+    queue = list(sends)
+
+    def walk(node: Any) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+        elif isinstance(node, dict):
+            if node.get("enabled") is False:
+                return
+            if _action(node) == SEND_ACTION and queue:
+                change = queue.pop(0)
+                data = dict(node.get("data") or {})
+                for key in ("title", "message", "priority", "destinations"):
+                    if key in change:
+                        data[key] = change[key]
+                node["data"] = data
+                return
+            for value in node.values():
+                walk(value)
+
+    walk(new.get("actions", new.get("action")))
+    return new

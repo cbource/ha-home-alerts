@@ -4,6 +4,19 @@ All notable changes to Home Alerts. Versions follow [Semantic Versioning](https:
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-21
+
+### Added
+- **Make it a rule**: a simple notification automation (state, numeric or event-entity trigger, no conditions, one fixed message) becomes a real Home Alerts rule, editable in the rule popup. Its other steps stay in the automation, which is switched off only if nothing is left. Undo deletes the rule and restores the automation.
+- Edit the notification of an automation that sends through Home Alerts (title, message, priority, destinations) in a popup on the Alerts page.
+- The Automations tab says why an automation can't become a rule.
+
+### Changed
+- The old Convert is now **Route through Home Alerts**, for automations that can't become rules.
+
+### Fixed
+- Preferences (dismissed recommendations, converted automations) are written before the integration reloads, so a change made just before a reload is not lost.
+
 ## [0.7.1] - 2026-12-21
 
 ### Fixed
@@ -87,7 +100,8 @@ All notable changes to Home Alerts. Versions follow [Semantic Versioning](https:
 ### Added
 - First release: device-first alert rules with suggestions, priorities, smart routing, quiet hours, cooldown, auto-clear, per-rule switches, Last alert sensor and the `home_alerts.send` action.
 
-[Unreleased]: https://github.com/cbource/ha-home-alerts/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/cbource/ha-home-alerts/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/cbource/ha-home-alerts/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/cbource/ha-home-alerts/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/cbource/ha-home-alerts/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/cbource/ha-home-alerts/compare/v0.6.0...v0.6.1

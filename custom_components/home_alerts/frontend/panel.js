@@ -536,20 +536,40 @@ class HomeAlertsPanel extends HTMLElement {
     this._render();
   }
 
-  async _convert(auto, undo = false) {
-    const question = undo
-      ? `Put "${auto.name}" back the way it was?`
-      : `Convert "${auto.name}"? The automation stays on and keeps doing everything it does now; only its notifications to your phones/PC are changed to go through Home Alerts (routing, priority, quiet hours, history). You can undo this.`;
+  async _convert(auto, undo = false, toRule = false) {
+    const name = auto.name || auto.title;
+    let question;
+    if (undo) {
+      question = auto.to_rule
+        ? `Put "${name}" back the way it was? Its Home Alerts rule is deleted and the automation sends its notifications again.`
+        : `Put "${name}" back the way it was?`;
+    } else if (toRule) {
+      question = [
+        `Make "${name}" a Home Alerts rule?`,
+        "Its trigger, message and priority move into a rule you can edit on this page (Rules tab).",
+        auto.rule_keeps
+          ? "Its other steps (speakers, screens, other people's phones…) stay in the automation, which stays on."
+          : "Nothing else is left in the automation, so it is switched off.",
+        ...(auto.rule_notes || []),
+        "You can undo this.",
+      ].join("\n\n");
+    } else {
+      question = `Route "${name}" through Home Alerts? The automation stays on and keeps doing everything it does now; only its notifications to your phones/PC are changed to go through Home Alerts (routing, priority, quiet hours, history). You can undo this.`;
+    }
     if (!confirm(question)) return;
     this._busyAuto = auto.entity_id;
     this._render();
     try {
       const msg = undo
         ? { type: "home_alerts/undo", entity_id: auto.entity_id }
-        : { type: "home_alerts/convert", entity_id: auto.entity_id, priority: this._autoPrio[auto.entity_id] || auto.priority };
+        : { type: "home_alerts/convert", entity_id: auto.entity_id, mode: toRule ? "rule" : "link",
+            priority: this._autoPrio[auto.entity_id] || auto.priority };
       const result = await this._hass.callWS(msg);
       await this._hass.callApi("POST", `config/automation/config/${result.id}`, result.config);
-      this._flash(undo ? "Automation restored" : "Automation converted");
+      if (result.turn_off) await this._hass.callService("automation", "turn_off", { entity_id: auto.entity_id });
+      if (result.turn_on) await this._hass.callService("automation", "turn_on", { entity_id: auto.entity_id });
+      this._flash(undo ? "Automation restored" : toRule ? "Now a Home Alerts rule: edit it in Rules" : "Automation routed through Home Alerts");
+      if (toRule || auto.to_rule) setTimeout(() => this._load(), 1500);
     } catch (err) {
       this._error = err.body?.message || err.message || String(err);
     }
@@ -560,7 +580,7 @@ class HomeAlertsPanel extends HTMLElement {
   _automations() {
     const wrap = el("div", { class: "stack" });
     wrap.append(el("p", { class: "intro",
-      text: "Automations that send notifications to your phones or PC. Converting swaps only those notification steps for one Home Alerts alert, so they follow Smart routing, quiet hours and priorities. Triggers, conditions, speakers, TV overlays and notifications to other people are not touched. Buttons, links and tags are kept. You can undo any conversion." }));
+      text: "Automations that send notifications to your phones or PC. \"Make it a rule\" turns a simple one (a sensor changes, one message) into a Home Alerts rule you edit right here; whatever else it does (speakers, screens, other people's phones) stays in the automation. Automations with conditions or templates can be routed through Home Alerts instead: only their notification steps change, so they follow Smart routing, quiet hours and priorities, and you can edit those notifications here. You can undo either." }));
     if (!this._autos) {
       wrap.append(el("div", { class: "loading", text: "Scanning your automations…" }));
       return wrap;
@@ -573,13 +593,27 @@ class HomeAlertsPanel extends HTMLElement {
     }
     for (const auto of this._autos) {
       const busy = this._busyAuto === auto.entity_id;
-      const status = auto.converted ? ["Converted", "ok"] : auto.editable ? ["Ready", "ready"] : ["YAML: edit by hand", "warn"];
+      const status = auto.to_rule ? ["Now a rule", "ok"] : auto.converted ? ["Routed", "ok"]
+        : auto.editable ? ["Ready", "ready"] : ["YAML: edit by hand", "warn"];
       const lines = el("div", { class: "auto-lines" });
-      if (auto.converted) {
+      if (auto.to_rule) {
+        lines.append(el("div", { class: "auto-line" }, icon("mdi:tune-variant"),
+          el("span", { text: "Its alert is a Home Alerts rule now: edit it here. Undo deletes the rule and puts the automation back." })));
+      } else if (auto.rule_ready) {
+        lines.append(el("div", { class: "auto-line" }, icon("mdi:auto-fix"),
+          el("span", { text: "Can become a Home Alerts rule you edit on this page." })));
+        for (const note of auto.rule_notes || []) {
+          lines.append(el("div", { class: "auto-line muted" }, icon("mdi:information-outline"), el("span", { text: note })));
+        }
+      } else if (auto.editable && auto.rule_reason) {
+        lines.append(el("div", { class: "auto-line muted" }, icon("mdi:information-outline"),
+          el("span", { text: `Can't become a rule because ${auto.rule_reason}. It can be routed through Home Alerts instead.` })));
+      }
+      if (auto.converted && !auto.to_rule) {
         lines.append(el("div", { class: "auto-line" }, icon("mdi:tune-variant"),
           el("span", { text: "Sends through Home Alerts now. It's listed in the Rules tab, where you can see how it works." })));
       }
-      if (!auto.converted) {
+      if (!auto.converted && !auto.rule_ready) {
         lines.append(el("div", { class: "auto-line" }, icon("mdi:swap-horizontal"),
           el("span", { text: `${auto.replaced} notification step${auto.replaced === 1 ? "" : "s"} become${auto.replaced === 1 ? "s" : ""} ${auto.sends} Home Alerts alert${auto.sends === 1 ? "" : "s"}` })));
       }
@@ -598,9 +632,26 @@ class HomeAlertsPanel extends HTMLElement {
         } }, icon("mdi:open-in-new"), el("span", { text: "Open" })));
       }
       actions.append(el("div", { class: "grow" }));
-      if (auto.converted) {
+      if (auto.to_rule) {
+        const rule = (this._data?.rules || []).find((r) => r.id === auto.rule_id);
         actions.append(el("button", { class: "btn small ghost-dark", disabled: busy, onclick: () => this._convert(auto, true) },
           icon("mdi:undo"), el("span", { text: busy ? "Working…" : "Undo" })));
+        if (rule) {
+          actions.append(el("button", { class: "btn small", onclick: () => this._openFlow(rule) },
+            icon("mdi:pencil"), el("span", { text: "Edit rule" })));
+        }
+      } else if (auto.converted) {
+        actions.append(el("button", { class: "btn small ghost-dark", disabled: busy, onclick: () => this._convert(auto, true) },
+          icon("mdi:undo"), el("span", { text: busy ? "Working…" : "Undo" })));
+        if (auto.rule_ready) {
+          actions.append(el("button", { class: "btn small", disabled: busy, onclick: () => this._convert(auto, false, true) },
+            icon("mdi:auto-fix"), el("span", { text: "Make it a rule" })));
+        }
+      } else if (auto.editable && auto.rule_ready) {
+        actions.append(el("button", { class: "link", disabled: busy, onclick: () => this._convert(auto) },
+          el("span", { text: "Route only" })),
+          el("button", { class: "btn small", disabled: busy, onclick: () => this._convert(auto, false, true) },
+            icon("mdi:auto-fix"), el("span", { text: busy ? "Working…" : "Make it a rule" })));
       } else if (auto.editable) {
         const select = el("select", { class: "select", title: "Priority" });
         for (const p of ["info", "normal", "urgent", "critical"]) {
@@ -610,7 +661,7 @@ class HomeAlertsPanel extends HTMLElement {
         }
         select.addEventListener("change", () => { this._autoPrio[auto.entity_id] = select.value; });
         actions.append(select, el("button", { class: "btn small", disabled: busy, onclick: () => this._convert(auto) },
-          icon("mdi:auto-fix"), el("span", { text: busy ? "Working…" : "Convert" })));
+          icon("mdi:swap-horizontal"), el("span", { text: busy ? "Working…" : "Route through Home Alerts" })));
       }
       wrap.append(el("div", { class: `card auto ${auto.converted ? "done" : ""}` },
         el("div", { class: "auto-head" },
@@ -693,7 +744,7 @@ class HomeAlertsPanel extends HTMLElement {
         el("div", { class: "rule-icon" }, icon("mdi:robot-outline")),
         el("div", { class: "rule-actions" },
           el("button", { class: "icon-btn", title: "How it works", onclick: () => this._openAutoInfo(auto) }, icon("mdi:information-outline")),
-          el("button", { class: "icon-btn", title: "Open in the automation editor", onclick: () => this._openAutomation(auto) }, icon("mdi:pencil")),
+          el("button", { class: "icon-btn", title: "Edit its notification", disabled: !auto.id, onclick: () => this._openSends(auto) }, icon("mdi:pencil")),
           toggle)),
       el("button", { class: "rule-title as-link", text: auto.title, onclick: () => this._openAutoInfo(auto) }),
       el("div", { class: "rule-meta" }, pill(auto.priority),
@@ -762,6 +813,11 @@ class HomeAlertsPanel extends HTMLElement {
     if (auto.last_triggered) {
       body.append(el("p", { class: "item-label", text: `Last ran ${new Date(auto.last_triggered).toLocaleString()}` }));
     }
+    if (auto.rule_ready) {
+      body.append(el("p", { class: "dlg-desc", text: "This one is simple enough to become a Home Alerts rule: \"Make it a rule\" moves its trigger and message into a rule you edit on this page." }));
+    } else if (auto.rule_reason) {
+      body.append(el("p", { class: "item-label", text: `It stays an automation because ${auto.rule_reason}. You can still edit its notification here.` }));
+    }
     const footer = el("div", { class: "dlg-foot" });
     if (auto.converted) {
       footer.append(el("button", { class: "link danger", onclick: async () => {
@@ -772,14 +828,98 @@ class HomeAlertsPanel extends HTMLElement {
       } }, icon("mdi:undo"), el("span", { text: "Undo conversion" })));
     }
     footer.append(el("div", { class: "grow" }),
-      el("button", { class: "btn ghost-dark", onclick: () => this._closeInfo() }, el("span", { text: "Close" })),
-      el("button", { class: "btn", disabled: !auto.id, onclick: () => this._openAutomation(auto) },
-        icon("mdi:pencil"), el("span", { text: "Open in editor" })));
+      el("button", { class: "btn ghost-dark", disabled: !auto.id, onclick: () => this._openAutomation(auto) },
+        icon("mdi:open-in-new"), el("span", { text: "Automation editor" })),
+      el("button", { class: "btn ghost-dark", disabled: !auto.id, onclick: () => { this._closeInfo(); this._openSends(auto); } },
+        icon("mdi:pencil"), el("span", { text: "Edit notification" })));
+    if (auto.rule_ready) {
+      footer.append(el("button", { class: "btn", onclick: async () => {
+        const target = { ...auto, name: auto.title };
+        this._closeInfo();
+        await this._convert(target, false, true);
+      } }, icon("mdi:auto-fix"), el("span", { text: "Make it a rule" })));
+    }
     this._dialog.replaceChildren(el("div", { class: "dialog wide", role: "dialog", "aria-modal": "true" },
       el("div", { class: "dlg-head" },
         el("div", { class: "dlg-title", text: auto.title }),
         el("button", { class: "icon-btn", title: "Close", onclick: () => this._closeInfo() }, icon("mdi:close"))),
       body, footer));
+  }
+
+  _openSends(auto) {
+    this._info = { auto, sends: auto.sends.map((x) => ({ ...x, destinations: [...x.destinations] })) };
+    this._dialog = el("div", { class: "overlay", onclick: (ev) => { if (ev.target === this._dialog) this._closeInfo(); } });
+    this._drawSends();
+    this._render();
+  }
+
+  _drawSends() {
+    const info = this._info;
+    if (!info?.sends || !this._dialog) return;
+    const body = el("div", { class: "dlg-body" });
+    body.append(el("p", { class: "dlg-desc",
+      text: "The notification this automation sends through Home Alerts. Its triggers and other steps stay as they are; change those in the automation editor." }));
+    info.sends.forEach((send, i) => {
+      const box = el("div", { class: "card send-edit" });
+      if (info.sends.length > 1) box.append(el("div", { class: "item-label", text: `Notification ${i + 1}` }));
+      const title = el("input", { class: "text-input", value: send.title, placeholder: info.auto.title });
+      title.addEventListener("input", () => { send.title = title.value; });
+      const message = el("textarea", { class: "text-input", rows: "3" });
+      message.value = send.message;
+      message.addEventListener("input", () => { send.message = message.value; });
+      const prio = el("select", { class: "select" });
+      for (const p of ["info", "normal", "urgent", "critical"]) {
+        const opt = el("option", { value: p, text: PRIORITY[p].word });
+        if (send.priority === p) opt.selected = true;
+        prio.append(opt);
+      }
+      prio.addEventListener("change", () => { send.priority = prio.value; });
+      const dests = el("div", { class: "chips" });
+      for (const [key, [ic, word]] of Object.entries(DESTINATION)) {
+        const on = send.destinations.includes(key);
+        dests.append(el("button", { class: `chip pick ${on ? "on" : ""}`, onclick: () => {
+          send.destinations = on ? send.destinations.filter((d) => d !== key) : [...send.destinations, key];
+          this._drawSends();
+        } }, icon(ic), el("span", { text: word })));
+      }
+      const templated = /\{[{%]/.test(send.message + send.title);
+      box.append(
+        el("label", { class: "field" }, el("span", { text: "Title" }), title),
+        el("label", { class: "field" }, el("span", { text: "Message" }), message),
+        templated ? el("div", { class: "item-label", text: "Uses a template ({{ … }}): it is filled in when the automation runs." }) : null,
+        el("div", { class: "field" }, el("span", { text: "Priority" }), prio),
+        el("div", { class: "field" }, el("span", { text: "Send to" }), dests));
+      body.append(box);
+    });
+    if (info.error) body.append(el("div", { class: "error", text: info.error }));
+    const valid = info.sends.every((x) => x.message.trim() && x.destinations.length);
+    const footer = el("div", { class: "dlg-foot" }, el("div", { class: "grow" }),
+      el("button", { class: "btn ghost-dark", onclick: () => this._closeInfo() }, el("span", { text: "Cancel" })),
+      el("button", { class: "btn", disabled: !valid || info.saving, onclick: () => this._saveSends() },
+        icon("mdi:content-save"), el("span", { text: info.saving ? "Saving…" : "Save" })));
+    this._dialog.replaceChildren(el("div", { class: "dialog wide", role: "dialog", "aria-modal": "true" },
+      el("div", { class: "dlg-head" },
+        el("div", { class: "dlg-title", text: `Notification: ${info.auto.title}` }),
+        el("button", { class: "icon-btn", title: "Close", onclick: () => this._closeInfo() }, icon("mdi:close"))),
+      body, footer));
+  }
+
+  async _saveSends() {
+    const info = this._info;
+    info.saving = true;
+    info.error = null;
+    this._drawSends();
+    try {
+      const result = await this._hass.callWS({ type: "home_alerts/edit_sends", entity_id: info.auto.entity_id, sends: info.sends });
+      await this._hass.callApi("POST", `config/automation/config/${result.id}`, result.config);
+      this._closeInfo();
+      this._flash("Notification saved");
+      setTimeout(() => this._load(), 1200);
+    } catch (err) {
+      info.saving = false;
+      info.error = err.body?.message || err.message || String(err);
+      this._drawSends();
+    }
   }
 
   _ruleCard(rule, cat) {
@@ -1349,6 +1489,11 @@ const STYLE = `
   .as-link { background:none; border:none; padding:0; text-align:left; font:inherit; color:inherit; cursor:pointer; }
   .as-link:hover { text-decoration:underline; }
   .dialog.wide { width:min(720px, 100%); }
+  .send-edit { display:flex; flex-direction:column; gap:10px; padding:14px; margin-bottom:10px; }
+  .field { display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--secondary-text-color); }
+  .text-input { font:inherit; font-size:14px; padding:8px 10px; border-radius:10px; border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); resize:vertical; }
+  .chip.pick { cursor:pointer; border:1px solid var(--divider-color); background:none; font:inherit; font-size:12px; }
+  .chip.pick.on { border-color:var(--accent); color:var(--accent); background:color-mix(in srgb, var(--accent) 12%, transparent); }
   .info-meta { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:4px; }
   .logic { margin:6px 0 4px; padding-left:20px; line-height:1.55; }
   .logic li + li { margin-top:4px; }

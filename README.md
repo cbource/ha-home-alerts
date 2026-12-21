@@ -71,7 +71,7 @@ Admins get an **Alerts** page in the sidebar with five tabs.
 | **Now** | What needs attention, sorted by priority, with **Got it** for critical alerts. |
 | **Recommended** | Alerts worth having for your devices, by category, plus whole-home rules (any battery below 20 %, any device offline for 30 minutes). Open any item to see its exact device, sensor, area and current reading. Install in one go, or dismiss what you don't want. |
 | **Rules** | Your rules grouped by category, each with an on/off switch, plus automations that send through Home Alerts. **ⓘ** explains a rule in plain words and lists every sensor it watches; **Add rule** and **Edit** open the wizard in a popup. |
-| **Automations** | Finds automations that notify your phones or PC directly and converts them in one click (see below). |
+| **Automations** | Finds automations that notify your phones or PC directly and turns them into rules or routes them through Home Alerts (see below). |
 | **Activity** | A 14-day chart and a timeline of what was sent, where, and why. |
 
 ## Rules
@@ -87,13 +87,19 @@ Each rule has a name, a category, a priority (each alert can keep its own), dest
 
 ## Converting existing automations
 
-The **Automations** tab lists automations that call your phones' or PC's notify services, or create Home Assistant notifications. **Convert** replaces only those steps with one `home_alerts.send`:
+The **Automations** tab lists automations that call your phones' or PC's notify services, send through `home_alerts.send`, or create Home Assistant notifications. There are two ways to bring them in.
+
+**Make it a rule** (for simple automations: a state, numeric or event-entity trigger, no conditions, one fixed message). The trigger, message, title and priority become a Home Alerts rule that you edit and inspect on the Alerts page like any other. The notification steps leave the automation; everything else (speakers, TV overlays, other people's phones) stays in it. If nothing else is left, the automation is switched off. Durations are rounded to whole minutes and notification buttons are not kept; the page tells you before you confirm.
+
+**Route through Home Alerts** (for everything else: conditions, templates, different messages per trigger). Only the notification steps are replaced with one `home_alerts.send`:
 
 - the priority comes from the iOS `interruption-level` (or critical sound), and you can change it before converting;
 - action buttons, links, images and tags are kept;
 - triggers, conditions, speakers, TV overlays and notifications to other people's phones are not touched.
 
-The original is saved, and **Undo** puts it back. Automations defined only in YAML (without an `id`) are listed but have to be edited by hand.
+Routed automations show up in the Rules tab; the pencil opens a popup to edit their notification (title, message, priority, destinations) without the automation editor.
+
+Either way the original is saved, and **Undo** puts it back (and deletes the rule). Automations defined only in YAML (without an `id`) are listed but have to be edited by hand.
 
 ## Actions
 

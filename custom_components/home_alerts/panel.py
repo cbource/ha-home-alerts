@@ -16,9 +16,11 @@ from .const import CONF_SIDEBAR, DOMAIN, PRIORITIES, SUBENTRY_RULE
 from .convert import async_prepare, async_scan
 from .explain import explain_rule
 from .group import change_members
-from .linked import async_linked, set_category
+from .linked import apply_sends, async_linked, set_category
 from .naming import category_info, infer_category
 from .recommend import async_dismiss, async_install, async_recommendations
+from .torule import PREF as RULE_PREF
+from .torule import async_to_rule, async_undo_rule
 
 URL_PATH = "home-alerts"
 STATIC_URL = f"/{DOMAIN}_static/panel.js"
@@ -44,6 +46,7 @@ async def async_update_panel(hass: HomeAssistant, entry_settings: dict[str, Any]
             ws_rule,
             ws_automation_category,
             ws_group_member,
+            ws_edit_sends,
         ):
             websocket_api.async_register_command(hass, command)
         hass.data[_WS_DONE] = True
@@ -109,6 +112,9 @@ async def ws_overview(
                 "priority": sub.data.get("priority", "normal"),
                 "destinations": sub.data.get("destinations", []),
                 "category": infer_category(hass, dict(sub.data)),
+                "from_automation": (sub.unique_id or "").removeprefix("from_")
+                if (sub.unique_id or "").startswith("from_")
+                else None,
             }
         )
     connection.send_result(
@@ -211,6 +217,7 @@ def ws_automations(
         vol.Required("type"): "home_alerts/convert",
         vol.Required("entity_id"): str,
         vol.Optional("priority"): vol.In(PRIORITIES),
+        vol.Optional("mode", default="link"): vol.In(["link", "rule"]),
     }
 )
 @callback
@@ -220,7 +227,15 @@ def ws_convert(
     """The rewritten automation; the page saves it through the automation editor API."""
     if (entry := _guard(hass, connection, msg)) is None:
         return
-    result = async_prepare(hass, entry.runtime_data, msg["entity_id"], msg.get("priority"))
+    if msg["mode"] == "rule":
+        result = async_to_rule(hass, entry, msg["entity_id"], msg.get("priority"))
+        if result is not None and "error" in result:
+            connection.send_error(
+                msg["id"], "not_convertible", f"Can't become a rule: {result['error']}"
+            )
+            return
+    else:
+        result = async_prepare(hass, entry.runtime_data, msg["entity_id"], msg.get("priority"))
     if result is None:
         connection.send_error(msg["id"], "not_convertible", "Nothing to convert here")
         return
@@ -237,6 +252,9 @@ def ws_undo(
 ) -> None:
     """The automation as it was before conversion."""
     if (entry := _guard(hass, connection, msg)) is None:
+        return
+    if msg["entity_id"] in entry.runtime_data.prefs.get(RULE_PREF, {}):
+        connection.send_result(msg["id"], async_undo_rule(hass, entry, msg["entity_id"]))
         return
     original = entry.runtime_data.prefs.get("converted", {}).get(msg["entity_id"])
     if not original or not original.get("id"):
@@ -305,3 +323,38 @@ def ws_group_member(
     group = change_members(sub.data["group"], msg["entity_id"], msg["include"])
     hass.config_entries.async_update_subentry(entry, sub, data={**sub.data, "group": group})
     connection.send_result(msg["id"], {"ok": True})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "home_alerts/edit_sends",
+        vol.Required("entity_id"): str,
+        vol.Required("sends"): [dict],
+    }
+)
+@callback
+def ws_edit_sends(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """An automation with its Home Alerts notifications edited; the page saves it."""
+    if _guard(hass, connection, msg) is None:
+        return
+    from .convert import automation_entities
+
+    for entity in automation_entities(hass):
+        raw = getattr(entity, "raw_config", None)
+        if entity.entity_id == msg["entity_id"] and isinstance(raw, dict) and raw.get("id"):
+            sends = [
+                {
+                    k: v
+                    for k, v in s.items()
+                    if (k in ("title", "message") and isinstance(v, str))
+                    or (k == "priority" and v in PRIORITIES)
+                    or (k == "destinations" and isinstance(v, list))
+                }
+                for s in msg["sends"]
+            ]
+            connection.send_result(msg["id"], {"id": raw["id"], "config": apply_sends(raw, sends)})
+            return
+    connection.send_error(msg["id"], "not_found", "No editable automation with that id")
