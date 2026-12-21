@@ -571,6 +571,10 @@ class HomeAlertsPanel extends HTMLElement {
       const busy = this._busyAuto === auto.entity_id;
       const status = auto.converted ? ["Converted", "ok"] : auto.editable ? ["Ready", "ready"] : ["YAML: edit by hand", "warn"];
       const lines = el("div", { class: "auto-lines" });
+      if (auto.converted) {
+        lines.append(el("div", { class: "auto-line" }, icon("mdi:tune-variant"),
+          el("span", { text: "Sends through Home Alerts now. It's listed in the Rules tab, where you can see how it works." })));
+      }
       if (!auto.converted) {
         lines.append(el("div", { class: "auto-line" }, icon("mdi:swap-horizontal"),
           el("span", { text: `${auto.replaced} notification step${auto.replaced === 1 ? "" : "s"} become${auto.replaced === 1 ? "s" : ""} ${auto.sends} Home Alerts alert${auto.sends === 1 ? "" : "s"}` })));
@@ -640,25 +644,138 @@ class HomeAlertsPanel extends HTMLElement {
     const add = el("button", { class: "btn", onclick: () => this._openFlow() },
       icon("mdi:plus"), el("span", { text: "Add rule" }));
     wrap.append(el("div", { class: "row-end" }, add));
-    if (!data.rules.length) {
+    const autos = data.automations || [];
+    if (!data.rules.length && !autos.length) {
       wrap.append(el("div", { class: "empty card" }, el("div", { class: "empty-art" }, icon("mdi:tune-variant")),
         el("h3", { text: "No rules yet" }), el("p", { text: "Start with the Recommended tab." })));
       return wrap;
     }
     const cats = data.categories || [];
     const catOf = Object.fromEntries(cats.map((c) => [c.id, c]));
+    const inCat = (item, id) => (catOf[item.category] ? item.category : "other") === id;
     for (const cat of cats) {
-      const rules = data.rules.filter((r) => (catOf[r.category] ? r.category : "other") === cat.id);
-      if (!rules.length) continue;
+      const rules = data.rules.filter((r) => inCat(r, cat.id));
+      const linked = autos.filter((a) => inCat(a, cat.id));
+      if (!rules.length && !linked.length) continue;
+      const counts = [];
+      if (rules.length) counts.push(`${rules.length} rule${rules.length === 1 ? "" : "s"}`);
+      if (linked.length) counts.push(`${linked.length} automation${linked.length === 1 ? "" : "s"}`);
       wrap.append(el("div", { class: "cat-section" },
         el("div", { class: "cat-icon" }, icon(cat.icon)),
         el("h2", { class: "section flat", text: cat.title }),
-        el("span", { class: "cat-count", text: `${rules.length} rule${rules.length === 1 ? "" : "s"}` })));
+        el("span", { class: "cat-count", text: counts.join(" · ") })));
       const grid = el("div", { class: "grid" });
       for (const rule of rules) grid.append(this._ruleCard(rule, cat));
+      for (const auto of linked) grid.append(this._autoCard(auto));
       wrap.append(grid);
     }
     return wrap;
+  }
+
+  _autoCard(auto) {
+    const p = PRIORITY[auto.priority] || PRIORITY.normal;
+    const toggle = el("button", {
+      class: `switch ${auto.enabled ? "on" : ""}`,
+      title: auto.enabled ? "Turn the automation off" : "Turn the automation on",
+      onclick: () => this._call("automation", auto.enabled ? "turn_off" : "turn_on", { entity_id: auto.entity_id }),
+    }, el("span", { class: "knob" }));
+    const chips = el("div", { class: "chips" }, el("span", { class: "chip auto-chip" }, icon("mdi:robot-outline"), el("span", { text: "Automation" })));
+    for (const dest of auto.destinations) {
+      const [ic, word] = DESTINATION[dest] || ["mdi:bell", dest];
+      chips.append(el("span", { class: "chip" }, icon(ic), el("span", { text: word })));
+    }
+    return el("div", { class: `rule card ${auto.enabled ? "" : "off"}`, style: `--c:${p.colour}` },
+      el("div", { class: "rule-top" },
+        el("div", { class: "rule-icon" }, icon("mdi:robot-outline")),
+        el("div", { class: "rule-actions" },
+          el("button", { class: "icon-btn", title: "How it works", onclick: () => this._openAutoInfo(auto) }, icon("mdi:information-outline")),
+          el("button", { class: "icon-btn", title: "Open in the automation editor", onclick: () => this._openAutomation(auto) }, icon("mdi:pencil")),
+          toggle)),
+      el("button", { class: "rule-title as-link", text: auto.title, onclick: () => this._openAutoInfo(auto) }),
+      el("div", { class: "rule-meta" }, pill(auto.priority),
+        el("span", { text: auto.triggers[0] || "" })),
+      chips);
+  }
+
+  _openAutomation(auto) {
+    if (!auto.id) return;
+    this._closeInfo();
+    history.pushState(null, "", `/config/automation/edit/${auto.id}`);
+    window.dispatchEvent(new CustomEvent("location-changed"));
+  }
+
+  _openAutoInfo(auto) {
+    this._info = { auto };
+    this._dialog = el("div", { class: "overlay", onclick: (ev) => { if (ev.target === this._dialog) this._closeInfo(); } });
+    this._drawAutoInfo();
+    this._render();
+  }
+
+  _drawAutoInfo() {
+    const auto = this._info?.auto;
+    if (!auto || !this._dialog) return;
+    const cats = this._data.categories || [];
+    const body = el("div", { class: "dlg-body" });
+    const select = el("select", { class: "select", title: "Category" });
+    select.append(el("option", { value: "", text: "Category: automatic" }));
+    for (const c of cats) {
+      const opt = el("option", { value: c.id, text: c.title });
+      if (auto.category_chosen && auto.category === c.id) opt.selected = true;
+      select.append(opt);
+    }
+    select.addEventListener("change", async () => {
+      try {
+        await this._hass.callWS({ type: "home_alerts/automation_category", entity_id: auto.entity_id, category: select.value || null });
+        this._flash("Category saved");
+      } catch (err) {
+        this._error = err.message || String(err);
+      }
+      this._load();
+    });
+    body.append(el("div", { class: "info-meta" },
+      el("span", { class: "chip auto-chip" }, icon("mdi:robot-outline"), el("span", { text: "Automation" })),
+      pill(auto.priority),
+      el("span", { class: "chip" }, el("span", { text: auto.enabled ? "On" : "Off" })), select));
+    body.append(el("p", { class: "dlg-desc",
+      text: "This is a Home Assistant automation that sends its notification through Home Alerts, so it follows Smart routing, priorities and quiet hours. Its triggers and other steps are edited in the automation editor." }));
+    if (auto.description) body.append(el("p", { class: "dlg-desc", text: auto.description }));
+    body.append(el("h2", { class: "section", text: "Runs when" }));
+    const when = el("ul", { class: "logic" });
+    for (const t of auto.triggers) when.append(el("li", { text: t }));
+    if (!auto.triggers.length) when.append(el("li", { text: "Only when started by hand or by another automation" }));
+    body.append(when);
+    body.append(el("h2", { class: "section", text: `Sends (${auto.sends.length})` }));
+    const sends = el("div", { class: "card watch" });
+    for (const send of auto.sends) {
+      sends.append(el("div", { class: "watch-row" },
+        el("div", { class: "item-text" },
+          el("div", { class: "item-name", text: send.title || auto.title }),
+          el("div", { class: "item-label", text: send.message }),
+          el("div", { class: "item-label", text: `To: ${send.destinations.map((d) => (DESTINATION[d] || [null, d])[1]).join(", ")}` })),
+        pill(send.priority)));
+    }
+    body.append(sends);
+    if (auto.last_triggered) {
+      body.append(el("p", { class: "item-label", text: `Last ran ${new Date(auto.last_triggered).toLocaleString()}` }));
+    }
+    const footer = el("div", { class: "dlg-foot" });
+    if (auto.converted) {
+      footer.append(el("button", { class: "link danger", onclick: async () => {
+        const target = { ...auto, name: auto.title };
+        this._closeInfo();
+        await this._convert(target, true);
+        setTimeout(() => this._load(), 1500);
+      } }, icon("mdi:undo"), el("span", { text: "Undo conversion" })));
+    }
+    footer.append(el("div", { class: "grow" }),
+      el("button", { class: "btn ghost-dark", onclick: () => this._closeInfo() }, el("span", { text: "Close" })),
+      el("button", { class: "btn", disabled: !auto.id, onclick: () => this._openAutomation(auto) },
+        icon("mdi:pencil"), el("span", { text: "Open in editor" })));
+    this._dialog.replaceChildren(el("div", { class: "dialog wide", role: "dialog", "aria-modal": "true" },
+      el("div", { class: "dlg-head" },
+        el("div", { class: "dlg-title", text: auto.title }),
+        el("button", { class: "icon-btn", title: "Close", onclick: () => this._closeInfo() }, icon("mdi:close"))),
+      body, footer));
   }
 
   _ruleCard(rule, cat) {
@@ -1181,6 +1298,7 @@ const STYLE = `
   .select { font:inherit; font-size:13px; padding:7px 10px; border-radius:999px; border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); }
   .btn.ghost-dark { background:var(--secondary-background-color, rgba(127,127,127,.15)); color:var(--primary-text-color); }
 
+  .auto-chip { color:var(--accent); background:color-mix(in srgb, var(--accent) 12%, transparent); }
   .cat-section { display:flex; align-items:center; gap:10px; margin:14px 4px 0; }
   .section.flat { margin:0; flex:1; }
   .as-link { background:none; border:none; padding:0; text-align:left; font:inherit; color:inherit; cursor:pointer; }

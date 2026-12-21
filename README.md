@@ -49,7 +49,7 @@ Admins get an **Alerts** page in the sidebar with five tabs.
 | --- | --- |
 | **Now** | What needs attention, sorted by priority, with **Got it** for critical alerts. |
 | **Recommended** | Alerts worth having for your devices, by category, plus whole-home rules (any battery below 20 %, any device offline for 30 minutes). Open any item to see its exact device, sensor, area and current reading. Install in one go, or dismiss what you don't want. |
-| **Rules** | Your rules grouped by category, each with an on/off switch. **ⓘ** explains a rule in plain words and lists every sensor it watches; **Add rule** and **Edit** open the wizard in a popup. |
+| **Rules** | Your rules grouped by category, each with an on/off switch, plus automations that send through Home Alerts. **ⓘ** explains a rule in plain words and lists every sensor it watches; **Add rule** and **Edit** open the wizard in a popup. |
 | **Automations** | Finds automations that notify your phones or PC directly and converts them in one click (see below). |
 | **Activity** | A 14-day chart and a timeline of what was sent, where, and why. |
 

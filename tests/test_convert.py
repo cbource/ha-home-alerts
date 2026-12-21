@@ -219,3 +219,98 @@ async def test_scan_convert_undo(hass: HomeAssistant, make_entry, hass_ws_client
     assert (await client.receive_json())["error"]["code"] == "not_found"
     await client.send_json_auto_id({"type": "home_alerts/convert", "entity_id": "automation.x"})
     assert (await client.receive_json())["error"]["code"] == "not_convertible"
+
+
+async def test_linked_automations_in_overview(
+    hass: HomeAssistant, make_entry, hass_ws_client
+) -> None:
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.home_alerts.linked import describe_trigger
+    from custom_components.home_alerts.panel import ws_automation_category, ws_overview
+
+    er.async_get(hass).async_get_or_create(
+        "binary_sensor",
+        "test",
+        "leak",
+        suggested_object_id="leak",
+        original_device_class="moisture",
+    )
+    hass.states.async_set("binary_sensor.leak", "off", {"friendly_name": "Leak"})
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": [
+                {
+                    "id": "500",
+                    "alias": "Leak alarm",
+                    "triggers": [
+                        {"trigger": "state", "entity_id": "binary_sensor.leak", "to": "on"}
+                    ],
+                    "actions": [
+                        {"action": "light.turn_on"},
+                        {
+                            "parallel": [
+                                {
+                                    "action": "home_alerts.send",
+                                    "data": {"message": "Water", "priority": "critical"},
+                                },
+                                {
+                                    "action": "home_alerts.send",
+                                    "enabled": False,
+                                    "data": {"message": "Off"},
+                                },
+                            ]
+                        },
+                    ],
+                },
+                {
+                    "id": "501",
+                    "alias": "Plain",
+                    "triggers": [{"trigger": "event", "event_type": "x"}],
+                    "actions": [{"action": "light.turn_on"}],
+                },
+            ]
+        },
+    )
+    await make_entry([])
+    assert await async_setup_component(hass, "websocket_api", {})
+    websocket_api.async_register_command(hass, ws_overview)
+    websocket_api.async_register_command(hass, ws_automation_category)
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id({"type": "home_alerts/overview"})
+    autos = (await client.receive_json())["result"]["automations"]
+    assert [a["title"] for a in autos] == ["Leak alarm"]
+    leak = autos[0]
+    assert leak["category"] == "safety" and not leak["category_chosen"]
+    assert leak["priority"] == "critical" and len(leak["sends"]) == 1
+    assert leak["triggers"] == ["Leak changes to on"]
+
+    await client.send_json_auto_id(
+        {
+            "type": "home_alerts/automation_category",
+            "entity_id": leak["entity_id"],
+            "category": "security",
+        }
+    )
+    await client.receive_json()
+    await client.send_json_auto_id({"type": "home_alerts/overview"})
+    leak = (await client.receive_json())["result"]["automations"][0]
+    assert leak["category"] == "security" and leak["category_chosen"]
+
+    assert describe_trigger(hass, {"trigger": "time", "at": "23:00:00"}) == "At 23:00:00"
+    assert (
+        describe_trigger(
+            hass,
+            {
+                "trigger": "numeric_state",
+                "entity_id": "sensor.t",
+                "above": 5,
+                "for": {"minutes": 2},
+            },
+        )
+        == "sensor.t goes above 5 for 2 minutes"
+    )
+    assert describe_trigger(hass, {"trigger": "sun"}) == "A sun trigger"

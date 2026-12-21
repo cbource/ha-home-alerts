@@ -4,6 +4,11 @@ All notable changes to Home Alerts. Versions follow [Semantic Versioning](https:
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-21
+
+### Added
+- The Rules tab also lists automations that send through Home Alerts (for example ones converted on the Automations tab), in their category, with an on/off switch and an info view: what triggers it, what it sends, where, and a button to undo the conversion. Their category is picked from the trigger and can be changed.
+
 ## [0.6.0] - 2026-12-21
 
 ### Added
@@ -64,7 +69,8 @@ All notable changes to Home Alerts. Versions follow [Semantic Versioning](https:
 ### Added
 - First release: device-first alert rules with suggestions, priorities, smart routing, quiet hours, cooldown, auto-clear, per-rule switches, Last alert sensor and the `home_alerts.send` action.
 
-[Unreleased]: https://github.com/cbource/ha-home-alerts/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/cbource/ha-home-alerts/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/cbource/ha-home-alerts/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/cbource/ha-home-alerts/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/cbource/ha-home-alerts/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/cbource/ha-home-alerts/compare/v0.3.0...v0.4.0

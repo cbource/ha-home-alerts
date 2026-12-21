@@ -15,6 +15,7 @@ from homeassistant.loader import async_get_integration
 from .const import CONF_SIDEBAR, DOMAIN, PRIORITIES, SUBENTRY_RULE
 from .convert import async_prepare, async_scan
 from .explain import explain_rule
+from .linked import async_linked, set_category
 from .naming import category_info, infer_category
 from .recommend import async_dismiss, async_install, async_recommendations
 
@@ -34,7 +35,14 @@ async def async_update_panel(hass: HomeAssistant, entry_settings: dict[str, Any]
         websocket_api.async_register_command(hass, ws_overview)
         websocket_api.async_register_command(hass, ws_recommendations)
         websocket_api.async_register_command(hass, ws_install)
-        for command in (ws_dismiss, ws_automations, ws_convert, ws_undo, ws_rule):
+        for command in (
+            ws_dismiss,
+            ws_automations,
+            ws_convert,
+            ws_undo,
+            ws_rule,
+            ws_automation_category,
+        ):
             websocket_api.async_register_command(hass, command)
         hass.data[_WS_DONE] = True
     wanted = entry_settings is not None and entry_settings.get(CONF_SIDEBAR, True)
@@ -110,6 +118,7 @@ async def ws_overview(
             "has_pc": engine.router.pc is not None,
             "rules": sorted(rules, key=lambda r: r["title"].lower()),
             "categories": category_info(),
+            "automations": async_linked(hass, engine),
             "active": engine.active_alerts(),
             "history": engine.history[:100],
             "stats": engine.stats(),
@@ -250,3 +259,22 @@ def ws_rule(
         connection.send_error(msg["id"], "not_found", "No such rule")
         return
     connection.send_result(msg["id"], explain_rule(hass, entry.runtime_data, sub))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "home_alerts/automation_category",
+        vol.Required("entity_id"): str,
+        vol.Optional("category"): vol.Any(str, None),
+    }
+)
+@callback
+def ws_automation_category(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Put an automation that sends through Home Alerts in a category."""
+    if (entry := _guard(hass, connection, msg)) is None:
+        return
+    set_category(entry.runtime_data, msg["entity_id"], msg.get("category"))
+    connection.send_result(msg["id"], {"ok": True})
