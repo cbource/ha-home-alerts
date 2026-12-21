@@ -124,15 +124,17 @@
           "title": "How to notify",
           "description": "This rule watches {checks} entity/entities. Each suggested alert keeps its own priority; this one is the default.",
           "data": {
-            "title": "Notification title",
+            "title": "Rule name (also the notification title)",
             "priority": "Priority",
             "destinations": "Send to",
             "cooldown_minutes": "Cooldown (do not repeat within)",
-            "clear_when_resolved": "Remove the notification when it is no longer true"
+            "clear_when_resolved": "Remove the notification when it is no longer true",
+            "category": "Category"
           },
           "data_description": {
             "priority": "Info is silent, Normal is a usual notification, Urgent breaks through Focus (iPhone time-sensitive), Critical sounds even on silent.",
-            "destinations": "Smart sends to the PC while it is in use (unlocked), otherwise to the phones. Critical always reaches the phones too."
+            "destinations": "Smart sends to the PC while it is in use (unlocked), otherwise to the phones. Critical always reaches the phones too.",
+            "category": "Where the rule is listed on the Alerts page."
           }
         },
         "group": {
@@ -169,15 +171,17 @@
         "edit_delivery": {
           "title": "Change how to notify",
           "data": {
-            "title": "Notification title",
+            "title": "Rule name (also the notification title)",
             "priority": "Priority",
             "destinations": "Send to",
             "cooldown_minutes": "Cooldown (do not repeat within)",
-            "clear_when_resolved": "Remove the notification when it is no longer true"
+            "clear_when_resolved": "Remove the notification when it is no longer true",
+            "category": "Category"
           },
           "data_description": {
             "priority": "Info is silent, Normal is a usual notification, Urgent breaks through Focus (iPhone time-sensitive), Critical sounds even on silent.",
-            "destinations": "Smart sends to the PC while it is in use (unlocked), otherwise to the phones. Critical always reaches the phones too."
+            "destinations": "Smart sends to the PC while it is in use (unlocked), otherwise to the phones. Critical always reaches the phones too.",
+            "category": "Where the rule is listed on the Alerts page."
           }
         },
         "edit_group": {
@@ -253,6 +257,18 @@
       "options": {
         "battery_low": "Battery low",
         "offline": "Device offline"
+      }
+    },
+    "category": {
+      "options": {
+        "safety": "Safety",
+        "security": "Security",
+        "openings": "Doors & windows",
+        "devices": "Devices & appliances",
+        "air": "Air quality",
+        "maintenance": "Batteries & connectivity",
+        "updates": "Updates",
+        "other": "Other"
       }
     }
   },

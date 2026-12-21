@@ -277,6 +277,15 @@ def async_suggest(hass: HomeAssistant, device_id: str, show_all: bool = False) -
     return suggestions
 
 
+def all_devices(hass: HomeAssistant) -> list[dr.DeviceEntry]:
+    """Every device entry (newer Home Assistant iterates entries, older ones keys)."""
+    devices = dr.async_get(hass).devices
+    first = next(iter(devices), None)
+    if first is None or isinstance(first, dr.DeviceEntry):
+        return list(devices)
+    return list(devices.values())
+
+
 def async_uncovered(hass: HomeAssistant, entry: Any) -> list[Suggestion]:
     """Critical and urgent suggestions across the home that no rule covers yet."""
     covered: set[tuple[str, str, str]] = set()
@@ -284,7 +293,7 @@ def async_uncovered(hass: HomeAssistant, entry: Any) -> list[Suggestion]:
         for check in sub.data.get("checks", []):
             covered.add((check[CONF_ENTITY_ID], check[CONF_CONDITION], str(check.get(CONF_VALUE))))
     found: list[Suggestion] = []
-    for device in dr.async_get(hass).devices.values():
+    for device in all_devices(hass):
         if device.disabled_by or device.entry_type is not None:
             continue
         for sug in async_suggest(hass, device.id):

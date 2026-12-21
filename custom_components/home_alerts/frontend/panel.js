@@ -98,7 +98,7 @@ class HomeAlertsPanel extends HTMLElement {
 
   connectedCallback() {
     this._timer = setInterval(() => {
-      if (!["recommended", "automations"].includes(this._tab) && !this._flow && !document.hidden) this._load();
+      if (!["recommended", "automations"].includes(this._tab) && !this._flow && !this._info && !document.hidden) this._load();
     }, 15000);
   }
 
@@ -417,7 +417,7 @@ class HomeAlertsPanel extends HTMLElement {
           card.append(el("div", { class: "item" },
             el("div", { class: "box muted" }, icon(item.kind === "group" ? "mdi:home-group" : "mdi:eye-off-outline")),
             el("div", { class: "item-text" }, el("div", { class: "item-name", text: item.name }),
-              el("div", { class: "item-label", text: item.label })),
+              el("div", { class: "item-label", text: item.subtitle || item.label })),
             el("button", { class: "link", text: "Restore", onclick: () => this._dismiss(item.key, false) })));
         }
       }
@@ -449,7 +449,7 @@ class HomeAlertsPanel extends HTMLElement {
     const row = el("div", { class: `item ${on ? "on" : ""}`, onclick: () => this._toggle(item.key) },
       el("div", { class: "box" }, icon(on ? "mdi:checkbox-marked" : "mdi:checkbox-blank-outline")),
       el("div", { class: "item-text" }, el("div", { class: "item-name", text: item.name }),
-        el("div", { class: "item-label", text: [item.label, item.details?.area].filter(Boolean).join(" · ") })),
+        el("div", { class: "item-label", text: item.subtitle || item.label })),
       pill(item.priority),
       el("button", { class: "icon-btn", title: open ? "Hide details" : "Show details", onclick: (ev) => {
         ev.stopPropagation();
@@ -645,35 +645,113 @@ class HomeAlertsPanel extends HTMLElement {
         el("h3", { text: "No rules yet" }), el("p", { text: "Start with the Recommended tab." })));
       return wrap;
     }
-    const grid = el("div", { class: "grid" });
-    for (const rule of data.rules) {
-      const p = PRIORITY[rule.priority] || PRIORITY.normal;
-      const toggle = el("button", {
-        class: `switch ${rule.enabled ? "on" : ""}`,
-        title: rule.enabled ? "Turn off" : "Turn on",
-        disabled: !rule.switch,
-        onclick: () => this._call("switch", rule.enabled ? "turn_off" : "turn_on", { entity_id: rule.switch }),
-      }, el("span", { class: "knob" }));
-      const chips = el("div", { class: "chips" });
-      for (const dest of rule.destinations) {
-        const [ic, word] = DESTINATION[dest] || ["mdi:bell", dest];
-        chips.append(el("span", { class: "chip" }, icon(ic), el("span", { text: word })));
-      }
-      grid.append(el("div", { class: `rule card ${rule.enabled ? "" : "off"}`, style: `--c:${p.colour}` },
-        el("div", { class: "rule-top" },
-          el("div", { class: "rule-icon" }, icon(rule.group ? "mdi:home-group" : "mdi:bell-cog-outline")),
-          el("div", { class: "rule-actions" },
-            el("button", { class: "icon-btn", title: "Edit", onclick: () => this._openFlow(rule) }, icon("mdi:pencil")),
-            toggle)),
-        el("div", { class: "rule-title", text: rule.title }),
-        el("div", { class: "rule-meta" }, pill(rule.priority),
-          el("span", { text: `${rule.watched} watched` })),
-        chips));
+    const cats = data.categories || [];
+    const catOf = Object.fromEntries(cats.map((c) => [c.id, c]));
+    for (const cat of cats) {
+      const rules = data.rules.filter((r) => (catOf[r.category] ? r.category : "other") === cat.id);
+      if (!rules.length) continue;
+      wrap.append(el("div", { class: "cat-section" },
+        el("div", { class: "cat-icon" }, icon(cat.icon)),
+        el("h2", { class: "section flat", text: cat.title }),
+        el("span", { class: "cat-count", text: `${rules.length} rule${rules.length === 1 ? "" : "s"}` })));
+      const grid = el("div", { class: "grid" });
+      for (const rule of rules) grid.append(this._ruleCard(rule, cat));
+      wrap.append(grid);
     }
-    wrap.append(grid);
     return wrap;
   }
 
+  _ruleCard(rule, cat) {
+    const p = PRIORITY[rule.priority] || PRIORITY.normal;
+    const toggle = el("button", {
+      class: `switch ${rule.enabled ? "on" : ""}`,
+      title: rule.enabled ? "Turn off" : "Turn on",
+      disabled: !rule.switch,
+      onclick: () => this._call("switch", rule.enabled ? "turn_off" : "turn_on", { entity_id: rule.switch }),
+    }, el("span", { class: "knob" }));
+    const chips = el("div", { class: "chips" });
+    for (const dest of rule.destinations) {
+      const [ic, word] = DESTINATION[dest] || ["mdi:bell", dest];
+      chips.append(el("span", { class: "chip" }, icon(ic), el("span", { text: word })));
+    }
+    return el("div", { class: `rule card ${rule.enabled ? "" : "off"}`, style: `--c:${p.colour}` },
+      el("div", { class: "rule-top" },
+        el("div", { class: "rule-icon" }, icon(rule.group ? "mdi:home-group" : cat.icon)),
+        el("div", { class: "rule-actions" },
+          el("button", { class: "icon-btn", title: "How it works", onclick: () => this._openInfo(rule) }, icon("mdi:information-outline")),
+          el("button", { class: "icon-btn", title: "Edit", onclick: () => this._openFlow(rule) }, icon("mdi:pencil")),
+          toggle)),
+      el("button", { class: "rule-title as-link", text: rule.title, onclick: () => this._openInfo(rule) }),
+      el("div", { class: "rule-meta" }, pill(rule.priority),
+        el("span", { text: `${rule.watched} watched` })),
+      chips);
+  }
+
+  // ------------------------------------------------------------- rule info
+
+  async _openInfo(rule) {
+    this._info = { rule, data: null, error: null };
+    this._dialog = el("div", { class: "overlay", onclick: (ev) => { if (ev.target === this._dialog) this._closeInfo(); } });
+    this._drawInfo();
+    this._render();
+    try {
+      this._info.data = await this._hass.callWS({ type: "home_alerts/rule", rule_id: rule.id });
+    } catch (err) {
+      if (this._info) this._info.error = err.message || String(err);
+    }
+    this._drawInfo();
+  }
+
+  _closeInfo() {
+    this._info = null;
+    this._dialog = null;
+    this._render();
+  }
+
+  _drawInfo() {
+    const info = this._info;
+    if (!info || !this._dialog) return;
+    const d = info.data;
+    const body = el("div", { class: "dlg-body" });
+    if (info.error) body.append(el("div", { class: "error" }, icon("mdi:alert-circle"), el("span", { text: info.error })));
+    if (!d && !info.error) body.append(el("div", { class: "loading", text: "Loading…" }));
+    if (d) {
+      body.append(el("div", { class: "info-meta" },
+        el("span", { class: "chip" }, el("span", { text: d.category_title })), pill(d.priority),
+        el("span", { class: "chip" }, el("span", { text: d.enabled ? "On" : "Off" }))));
+      body.append(el("h2", { class: "section", text: "How it works" }));
+      const list = el("ul", { class: "logic" });
+      for (const line of d.summary) list.append(el("li", { text: line }));
+      body.append(list);
+      body.append(el("h2", { class: "section", text: `What it watches (${d.count})` }));
+      const STATUS = { ok: ["OK", "ok"], waiting: ["Waiting for the delay", "warn"], alerting: ["Alerting now", "bad"], acknowledged: ["Acknowledged", "warn"] };
+      const watch = el("div", { class: "card watch" });
+      for (const c of d.checks) {
+        const [word, cls] = STATUS[c.status] || STATUS.ok;
+        watch.append(el("div", { class: "watch-row" },
+          el("span", { class: `dot-status ${cls}`, title: word }),
+          el("div", { class: "item-text" },
+            el("div", { class: "item-name", text: `${c.label} · ${c.where}` }),
+            el("div", { class: "item-label", text: `Alerts when ${c.sensor} ${c.when}` }),
+            el("div", { class: "item-label mono", text: c.entity_id }),
+            c.message ? el("div", { class: "item-label", text: `Message: ${c.message}` }) : null),
+          el("div", { class: "cover-side" }, pill(c.priority),
+            el("span", { class: "cover-state", text: c.state }),
+            el("span", { text: word }))));
+      }
+      if (d.count > d.checks.length) watch.append(el("div", { class: "item-label pad", text: `…and ${d.count - d.checks.length} more` }));
+      body.append(watch);
+    }
+    const footer = el("div", { class: "dlg-foot" }, el("div", { class: "grow" }),
+      el("button", { class: "btn ghost-dark", onclick: () => this._closeInfo() }, el("span", { text: "Close" })),
+      el("button", { class: "btn", onclick: () => { const rule = info.rule; this._closeInfo(); this._openFlow(rule); } },
+        icon("mdi:pencil"), el("span", { text: "Edit" })));
+    this._dialog.replaceChildren(el("div", { class: "dialog wide", role: "dialog", "aria-modal": "true" },
+      el("div", { class: "dlg-head" },
+        el("div", { class: "dlg-title", text: info.rule.title }),
+        el("button", { class: "icon-btn", title: "Close", onclick: () => this._closeInfo() }, icon("mdi:close"))),
+      body, footer));
+  }
 
   // ------------------------------------------------------------ rule popup
   // Drives Home Assistant's own rule wizard (config subentry flow) in a popup,
@@ -1102,6 +1180,21 @@ const STYLE = `
   .status.warn { color:#f76b15; background:color-mix(in srgb, #f76b15 14%, transparent); }
   .select { font:inherit; font-size:13px; padding:7px 10px; border-radius:999px; border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); }
   .btn.ghost-dark { background:var(--secondary-background-color, rgba(127,127,127,.15)); color:var(--primary-text-color); }
+
+  .cat-section { display:flex; align-items:center; gap:10px; margin:14px 4px 0; }
+  .section.flat { margin:0; flex:1; }
+  .as-link { background:none; border:none; padding:0; text-align:left; font:inherit; color:inherit; cursor:pointer; }
+  .as-link:hover { text-decoration:underline; }
+  .dialog.wide { width:min(720px, 100%); }
+  .info-meta { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:4px; }
+  .logic { margin:6px 0 4px; padding-left:20px; line-height:1.55; }
+  .logic li + li { margin-top:4px; }
+  .watch { overflow:hidden; box-shadow:none; }
+  .watch-row { display:flex; align-items:flex-start; gap:12px; padding:10px 14px; }
+  .watch-row + .watch-row { border-top:1px solid var(--divider-color); }
+  .dot-status { width:10px; height:10px; border-radius:50%; margin-top:6px; flex:none; background:#2f9e44; }
+  .dot-status.warn { background:#f76b15; } .dot-status.bad { background:#e5484d; }
+  .pad { padding:8px 14px; }
   @media (max-width:600px) {
     .page { padding:12px 10px 96px; }
     .hero { padding:18px; border-radius:20px; }

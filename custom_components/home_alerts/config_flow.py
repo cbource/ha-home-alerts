@@ -69,6 +69,14 @@ from .group import (
     default_exclude_labels,
     resolve_group,
 )
+from .naming import (
+    CATEGORIES,
+    CONF_CATEGORY,
+    KIND_CATEGORY,
+    device_rule_title,
+    infer_category,
+    rule_title,
+)
 from .suggest import Suggestion, async_suggest, async_uncovered, entity_name
 
 SKIP_NOTIFY = {"send_message", "persistent_notification", "notify"}
@@ -229,6 +237,7 @@ def _delivery_schema() -> vol.Schema:
     return vol.Schema(
         {
             vol.Required(CONF_TITLE): selector.TextSelector(),
+            vol.Optional(CONF_CATEGORY): _select(list(CATEGORIES), key="category"),
             vol.Required(CONF_PRIORITY): _select(PRIORITIES, key="priority"),
             vol.Required(CONF_DESTINATIONS): _select(
                 DESTINATIONS, multiple=True, key="destination"
@@ -255,6 +264,7 @@ class RuleFlow(ConfigSubentryFlow):
         self._checks: list[dict[str, Any]] = []
         self._group: dict[str, Any] | None = None
         self._title = ""
+        self._device_name: str | None = None
         self._priority = "normal"
         self._edit_index = 0
         self._edited: list[dict[str, Any]] = []
@@ -277,7 +287,9 @@ class RuleFlow(ConfigSubentryFlow):
             )
             if self._suggestions:
                 device = dr.async_get(self.hass).async_get(device_id)
-                self._title = (device.name_by_user or device.name or "Alert") if device else "Alert"
+                self._device_name = (
+                    (device.name_by_user or device.name or "Alert") if device else "Alert"
+                )
                 return await self.async_step_pick()
             errors["base"] = "no_suggestions"
         schema = vol.Schema(
@@ -311,6 +323,15 @@ class RuleFlow(ConfigSubentryFlow):
             return False
         self._checks = [dict(s.check) for s in picked]
         self._priority = max((s.priority for s in picked), key=PRIORITY_RANK.__getitem__)
+        labels = [s.template.label for s in picked]
+        if self._device_name:
+            self._title = device_rule_title(self._device_name, labels)
+        else:
+            cats = {KIND_CATEGORY.get(s.template.kind, "other") for s in picked}
+            cat = cats.pop() if len(cats) == 1 else "other"
+            self._title = rule_title(self.hass, cat, self._checks)
+            if cat == "other":
+                self._title = f"Important alerts: {self._title.split(': ', 1)[-1]}"
         return True
 
     async def async_step_pick(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
@@ -326,7 +347,7 @@ class RuleFlow(ConfigSubentryFlow):
             step_id="pick",
             data_schema=self._pick_schema(default),
             errors=errors,
-            description_placeholders={"device": self._title},
+            description_placeholders={"device": self._device_name or ""},
         )
 
     # -- whole-home scan -------------------------------------------------
@@ -335,7 +356,6 @@ class RuleFlow(ConfigSubentryFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             if self._take(user_input):
-                self._title = "Safety alerts"
                 return await self.async_step_delivery()
             errors["base"] = "pick_one"
         else:
@@ -371,7 +391,7 @@ class RuleFlow(ConfigSubentryFlow):
                 }
                 check[CONF_MESSAGE] = user_input.get(CONF_MESSAGE) or f"{{name}} {describe(check)}"
                 self._checks = [check]
-                self._title = entity_name(self.hass, check[CONF_ENTITY_ID])
+                self._title = f"{entity_name(self.hass, check[CONF_ENTITY_ID])} {describe(check)}"
                 return await self.async_step_delivery()
         schema = vol.Schema(
             {
@@ -437,10 +457,10 @@ class RuleFlow(ConfigSubentryFlow):
             if self._checks:
                 self._group = group
                 if group[CONF_KIND] == GROUP_BATTERY:
-                    self._title = f"Batteries below {group[CONF_THRESHOLD]} %"
+                    self._title = f"Any battery below {group[CONF_THRESHOLD]} %"
                     self._priority = "info"
                 else:
-                    self._title = f"Devices offline {group[CONF_FOR_MINUTES]} min"
+                    self._title = f"Any device offline for {group[CONF_FOR_MINUTES]} min"
                     self._priority = "normal"
                 return await self.async_step_delivery()
             errors["base"] = "group_empty"
@@ -458,8 +478,10 @@ class RuleFlow(ConfigSubentryFlow):
 
     def _delivery_defaults(self) -> dict[str, Any]:
         all_events = all(c[CONF_CONDITION] == COND_EVENT for c in self._checks)
+        data = {CONF_GROUP: self._group} if self._group else {"checks": self._checks}
         return {
             CONF_TITLE: self._title,
+            CONF_CATEGORY: infer_category(self.hass, data),
             CONF_PRIORITY: self._priority,
             CONF_DESTINATIONS: [DEST_SMART],
             CONF_COOLDOWN: 1 if all_events else DEFAULT_COOLDOWN,
@@ -509,7 +531,11 @@ class RuleFlow(ConfigSubentryFlow):
             return self.async_update_and_abort(
                 self._get_entry(), subentry, title=data[CONF_TITLE], data_updates=data
             )
-        current = {**subentry.data, CONF_TITLE: subentry.data.get(CONF_TITLE, subentry.title)}
+        current = {
+            **subentry.data,
+            CONF_TITLE: subentry.data.get(CONF_TITLE, subentry.title),
+            CONF_CATEGORY: infer_category(self.hass, dict(subentry.data)),
+        }
         schema = self.add_suggested_values_to_schema(_delivery_schema(), current)
         return self.async_show_form(step_id="edit_delivery", data_schema=schema)
 

@@ -14,6 +14,8 @@ from homeassistant.loader import async_get_integration
 
 from .const import CONF_SIDEBAR, DOMAIN, PRIORITIES, SUBENTRY_RULE
 from .convert import async_prepare, async_scan
+from .explain import explain_rule
+from .naming import category_info, infer_category
 from .recommend import async_dismiss, async_install, async_recommendations
 
 URL_PATH = "home-alerts"
@@ -32,7 +34,7 @@ async def async_update_panel(hass: HomeAssistant, entry_settings: dict[str, Any]
         websocket_api.async_register_command(hass, ws_overview)
         websocket_api.async_register_command(hass, ws_recommendations)
         websocket_api.async_register_command(hass, ws_install)
-        for command in (ws_dismiss, ws_automations, ws_convert, ws_undo):
+        for command in (ws_dismiss, ws_automations, ws_convert, ws_undo, ws_rule):
             websocket_api.async_register_command(hass, command)
         hass.data[_WS_DONE] = True
     wanted = entry_settings is not None and entry_settings.get(CONF_SIDEBAR, True)
@@ -96,6 +98,7 @@ async def ws_overview(
                 "group": bool(sub.data.get("group")),
                 "priority": sub.data.get("priority", "normal"),
                 "destinations": sub.data.get("destinations", []),
+                "category": infer_category(hass, dict(sub.data)),
             }
         )
     connection.send_result(
@@ -106,6 +109,7 @@ async def ws_overview(
             "pc_in_use": engine.router.pc_in_use(),
             "has_pc": engine.router.pc is not None,
             "rules": sorted(rules, key=lambda r: r["title"].lower()),
+            "categories": category_info(),
             "active": engine.active_alerts(),
             "history": engine.history[:100],
             "stats": engine.stats(),
@@ -228,3 +232,21 @@ def ws_undo(
         connection.send_error(msg["id"], "not_found", "No saved copy of this automation")
         return
     connection.send_result(msg["id"], {"id": original["id"], "config": original})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "home_alerts/rule", vol.Required("rule_id"): str}
+)
+@callback
+def ws_rule(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """One rule's logic in plain words, for the read-only info view."""
+    if (entry := _guard(hass, connection, msg)) is None:
+        return
+    sub = entry.subentries.get(msg["rule_id"])
+    if sub is None or sub.subentry_type != SUBENTRY_RULE:
+        connection.send_error(msg["id"], "not_found", "No such rule")
+        return
+    connection.send_result(msg["id"], explain_rule(hass, entry.runtime_data, sub))

@@ -86,7 +86,7 @@ async def test_install_then_nothing_left(hass: HomeAssistant, make_entry) -> Non
     await hass.async_block_till_done()
     assert result["rules"] >= 2 and result["alerts"] >= 1
     titles = {s.title for s in entry.subentries.values()}
-    assert "Safety" in titles and "Any battery below 20 %" in titles
+    assert "Safety: Water detected" in titles and "Any battery below 20 %" in titles
 
     recs = async_recommendations(hass, entry)
     assert _keys(recs) == [] or all(k == "group:offline" for k in _keys(recs))

@@ -56,6 +56,7 @@ from .const import (
     SUBENTRY_RULE,
 )
 from .group import resolve_group
+from .naming import alert_title, check_label, details
 from .router import Router
 from .suggest import entity_name
 
@@ -447,7 +448,9 @@ class AlertEngine:
                 "tag": cs.tag,
                 "rule": self.titles.get(cs.rule_id, cs.rule_id),
                 "entity_id": cs.check[CONF_ENTITY_ID],
-                "name": entity_name(self.hass, cs.check[CONF_ENTITY_ID]),
+                "name": alert_title(
+                    check_label(self.hass, cs.check), details(self.hass, cs.check[CONF_ENTITY_ID])
+                ),
                 "priority": cs.check.get(CONF_PRIORITY)
                 or self.rules[cs.rule_id].get(CONF_PRIORITY, "normal"),
                 "acked": cs.acked,

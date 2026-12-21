@@ -6,9 +6,6 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import area_registry as ar
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import entity_registry as er
 
 from .conditions import describe
 from .const import (
@@ -37,38 +34,18 @@ from .group import (
     default_exclude_labels,
     resolve_group,
 )
-from .suggest import Suggestion, async_suggest, entity_name
+from .naming import (
+    CATEGORIES,
+    CONF_CATEGORY,
+    KIND_CATEGORY,
+    alert_title,
+    details,
+    rule_title,
+)
+from .suggest import Suggestion, all_devices, async_suggest
 
 GROUP_DETAIL_LIMIT = 300
 
-# Category id -> (title, icon). Order is the display order.
-CATEGORIES: dict[str, tuple[str, str]] = {
-    "safety": ("Safety", "mdi:shield-alert"),
-    "security": ("Security", "mdi:shield-home"),
-    "openings": ("Doors & windows", "mdi:door-open"),
-    "devices": ("Devices", "mdi:robot-vacuum-alert"),
-    "air": ("Air quality", "mdi:air-filter"),
-    "updates": ("Updates", "mdi:package-up"),
-}
-KIND_CATEGORY = {
-    "leak": "safety",
-    "smoke": "safety",
-    "gas": "safety",
-    "co": "safety",
-    "unsafe": "safety",
-    "tamper": "security",
-    "triggered": "security",
-    "jammed": "security",
-    "unlocked": "security",
-    "doorbell": "security",
-    "garage_open": "security",
-    "left_open": "openings",
-    "problem": "devices",
-    "disconnected": "devices",
-    "vacuum_error": "devices",
-    "co2_high": "air",
-    "update": "updates",
-}
 # Covered by the whole-home rules instead of one suggestion per device.
 GROUP_KINDS_REPLACED = {"battery_low", "battery_below", "offline"}
 
@@ -106,33 +83,11 @@ def _covered(entry: ConfigEntry) -> tuple[set[tuple[str, str, str]], set[str]]:
 
 def _all_suggestions(hass: HomeAssistant) -> list[Suggestion]:
     found: list[Suggestion] = []
-    for device in dr.async_get(hass).devices.values():
+    for device in all_devices(hass):
         if device.disabled_by or device.entry_type is not None:
             continue
         found.extend(async_suggest(hass, device.id))
     return found
-
-
-def details(hass: HomeAssistant, entity_id: str) -> dict[str, Any]:
-    """Exactly which device and sensor an alert uses, and what it reads now."""
-    ent = er.async_get(hass).async_get(entity_id)
-    dev = dr.async_get(hass).async_get(ent.device_id) if ent and ent.device_id else None
-    area_id = (ent.area_id if ent else None) or (dev.area_id if dev else None)
-    area = ar.async_get(hass).async_get_area(area_id) if area_id else None
-    state = hass.states.get(entity_id)
-    reading = "not loaded"
-    if state is not None:
-        unit = state.attributes.get("unit_of_measurement") or ""
-        reading = f"{state.state} {unit}".strip()
-    return {
-        "entity_id": entity_id,
-        "sensor": entity_name(hass, entity_id),
-        "device": (dev.name_by_user or dev.name) if dev else None,
-        "model": " ".join(x for x in (dev.manufacturer, dev.model) if x) if dev else None,
-        "area": area.name if area else None,
-        "integration": ent.platform if ent else entity_id.split(".", 1)[0],
-        "state": reading,
-    }
 
 
 def _dismissed(entry: ConfigEntry) -> set[str]:
@@ -153,22 +108,24 @@ def async_recommendations(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, 
         key = (sug.entity_id, sug.check[CONF_CONDITION], str(sug.check[CONF_VALUE]))
         if key in covered:
             continue
+        info = details(hass, sug.entity_id)
         item = {
             "key": sug.key,
-            "name": sug.name,
+            "name": alert_title(sug.template.label, info),
+            "subtitle": f"{info['sensor']} · {sug.entity_id}",
             "entity_id": sug.entity_id,
             "label": sug.template.label,
             "priority": sug.priority,
             "when": describe(sug.check),
             "message": sug.check.get("message"),
-            "details": details(hass, sug.entity_id),
+            "details": info,
             # Pre-tick the important ones; updates and info stay opt-in.
             "default": PRIORITY_RANK[sug.priority] >= PRIORITY_RANK["normal"],
         }
         if sug.key in dismissed:
             hidden.append({**item, "kind": "alert"})
             continue
-        by_category[KIND_CATEGORY.get(kind, "devices")].append(item)
+        by_category[KIND_CATEGORY.get(kind, "other")].append(item)
     categories = []
     for cat_id, (title, icon) in CATEGORIES.items():
         items = sorted(
@@ -199,7 +156,7 @@ def async_recommendations(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, 
                 ],
             }
             if rec_id in dismissed:
-                hidden.append({**item, "kind": "group", "label": rec["description"]})
+                hidden.append({**item, "kind": "group", "subtitle": rec["description"]})
                 continue
             group_recs.append(item)
     return {"groups": group_recs, "categories": categories, "dismissed": hidden}
@@ -240,6 +197,7 @@ def async_install(hass: HomeAssistant, entry: ConfigEntry, keys: list[str]) -> d
         if rec_id in wanted:
             data = _rule_data(rec["title"], [], rec["priority"])
             data[CONF_GROUP] = {**rec["group"], CONF_EXCLUDE_LABELS: exclude}
+            data[CONF_CATEGORY] = "maintenance"
             pending.append((rec["title"], data, f"recommended_{rec_id}"))
 
     covered, _ = _covered(entry)
@@ -251,7 +209,7 @@ def async_install(hass: HomeAssistant, entry: ConfigEntry, keys: list[str]) -> d
         if key in covered:
             continue
         covered.add(key)
-        per_category.setdefault(KIND_CATEGORY.get(sug.template.kind, "devices"), []).append(
+        per_category.setdefault(KIND_CATEGORY.get(sug.template.kind, "other"), []).append(
             dict(sug.check)
         )
 
@@ -261,13 +219,25 @@ def async_install(hass: HomeAssistant, entry: ConfigEntry, keys: list[str]) -> d
         added_checks += len(checks)
         if unique_id in existing:
             sub = existing[unique_id]
+            merged = [*sub.data[CONF_CHECKS], *checks]
+            # Keep a title the user changed; refresh the one we generated.
+            auto = sub.title in (
+                rule_title(hass, cat_id, sub.data[CONF_CHECKS]),
+                CATEGORIES[cat_id][0],
+            )
+            title = rule_title(hass, cat_id, merged) if auto else sub.title
             hass.config_entries.async_update_subentry(
-                entry, sub, data={**sub.data, CONF_CHECKS: [*sub.data[CONF_CHECKS], *checks]}
+                entry,
+                sub,
+                title=title,
+                data={**sub.data, CONF_CHECKS: merged, CONF_TITLE: title, CONF_CATEGORY: cat_id},
             )
             continue
-        title = CATEGORIES[cat_id][0]
+        title = rule_title(hass, cat_id, checks)
         priority = max((c[CONF_PRIORITY] for c in checks), key=PRIORITY_RANK.__getitem__)
-        pending.append((title, _rule_data(title, checks, priority), unique_id))
+        data = _rule_data(title, checks, priority)
+        data[CONF_CATEGORY] = cat_id
+        pending.append((title, data, unique_id))
 
     for title, data, unique_id in pending:
         if unique_id in existing:
