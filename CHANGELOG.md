@@ -1,0 +1,75 @@
+# Changelog
+
+All notable changes to Home Alerts. Versions follow [Semantic Versioning](https://semver.org/); each one is a [GitHub release](https://github.com/cbource/ha-home-alerts/releases).
+
+## [Unreleased]
+
+## [0.6.0] - 2026-12-21
+
+### Added
+- Explicit names: alerts read like "Water detected · Leak sensor (Utility room)"; new rules get descriptive names such as "Safety: Water detected, Smoke detected".
+- Rule categories (Safety, Security, Doors & windows, Devices & appliances, Air quality, Batteries & connectivity, Updates, Other), picked automatically and changeable in the wizard. The Rules tab is grouped by category.
+- Info button on every rule: a read-only, plain-language explanation of the rule and every sensor it watches, with device, area, reading and status.
+
+### Fixed
+- Device registry iteration that Home Assistant 2027.9 will stop supporting.
+
+## [0.5.0] - 2026-12-20
+
+### Added
+- Recommended tab: open any item to see its exact device, sensor, area and current reading; whole-home rules list every entity they cover.
+- Dismiss recommendations, and restore them later.
+- Automations tab: finds automations that notify your phones or PC directly and converts only those steps to `home_alerts.send`, keeping buttons, links and tags. Every conversion can be undone.
+- `home_alerts.send` accepts `data` for Companion app extras (actions, url, image).
+
+## [0.4.0] - 2026-12-20
+
+### Added
+- Redesigned Alerts page: status banner, Now / Recommended / Rules / Activity tabs, 14-day chart and timeline.
+- Recommended alerts by category plus whole-home battery and offline rules, installable in one go.
+- Add and edit rules in a popup on the Alerts page; the edit popup can delete the rule.
+- Alert history kept across restarts (last 500).
+
+### Fixed
+- The Last alert sensor shows the watched count right after start-up.
+
+## [0.3.0] - 2026-12-20
+
+### Added
+- Alerts page in the sidebar (admins).
+- Critical alerts repeat until acknowledged (**Got it** on the phone, or `home_alerts.acknowledge`).
+- Daily summary for Info alerts.
+- Optional forwarding of Home Assistant repairs.
+
+## [0.2.1] - 2026-12-20
+
+### Fixed
+- Alerts that are already true when Home Assistant starts are not re-sent, so restarts no longer cause a burst of notifications.
+
+## [0.2.0] - 2026-12-20
+
+### Added
+- Per-alert priority inside a device rule.
+- Group rules: any battery below X %, any device offline for N minutes.
+- Scan my home for uncovered critical and urgent alerts.
+- Edit individual alerts after creating a rule.
+
+## [0.1.2] - 2026-12-20
+
+### Fixed
+- Smart routing falls back to the phones when the PC is in use but cannot be reached.
+
+## [0.1.1] - 2026-12-20
+
+### Added
+- First release: device-first alert rules with suggestions, priorities, smart routing, quiet hours, cooldown, auto-clear, per-rule switches, Last alert sensor and the `home_alerts.send` action.
+
+[Unreleased]: https://github.com/cbource/ha-home-alerts/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/cbource/ha-home-alerts/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/cbource/ha-home-alerts/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/cbource/ha-home-alerts/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/cbource/ha-home-alerts/compare/v0.2.1...v0.3.0
+[0.2.1]: https://github.com/cbource/ha-home-alerts/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/cbource/ha-home-alerts/compare/v0.1.2...v0.2.0
+[0.1.2]: https://github.com/cbource/ha-home-alerts/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/cbource/ha-home-alerts/releases/tag/v0.1.1

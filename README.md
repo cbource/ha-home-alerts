@@ -1,44 +1,125 @@
 # Home Alerts
 
-Home Assistant integration that turns the devices you already have into useful notifications, without writing automations.
+[![Release](https://img.shields.io/github/v/release/cbource/ha-home-alerts)](https://github.com/cbource/ha-home-alerts/releases)
+[![Tests](https://github.com/cbource/ha-home-alerts/actions/workflows/tests.yml/badge.svg)](https://github.com/cbource/ha-home-alerts/actions/workflows/tests.yml)
+[![Validate](https://github.com/cbource/ha-home-alerts/actions/workflows/validate.yml/badge.svg)](https://github.com/cbource/ha-home-alerts/actions/workflows/validate.yml)
+[![HACS custom repository](https://img.shields.io/badge/HACS-custom-41BDF5)](https://hacs.xyz/docs/faq/custom_repositories/)
+[![Home Assistant 2026.10+](https://img.shields.io/badge/Home%20Assistant-2026.10%2B-18BCF2)](https://www.home-assistant.io/)
+[![License: MIT](https://img.shields.io/github/license/cbource/ha-home-alerts)](LICENSE)
 
-- **Start from a device.** Pick a device and get suggested alerts for it (water detected, door left open, battery low, lock jammed, doorbell, offline…). Settings and diagnostic entities stay hidden unless they matter.
-- **Or any entity.** Is / is not / above / below / unavailable / any new event, optionally only if it lasts N minutes.
-- **Priorities.** Info (silent), Normal, Urgent (breaks through iPhone Focus), Critical (sounds even on silent).
-- **Smart routing.** Send to your PC while it is in use (for example the go-hass-agent screen-lock sensor), otherwise to your phones. Critical alerts always reach the phones too. Or pick phones, PC or Home Assistant notifications explicitly.
-- **Quiet hours.** Lower-priority alerts wait until quiet hours end and are dropped if they stop being true.
-- **Cooldown and auto-clear.** No repeats within the cooldown; the phone notification disappears when the problem is gone.
-- **One rule for many devices.** "Any battery below 20 %" or "any device offline for 30 minutes", optionally limited to areas or labels, skipping devices labelled `intentionally_offline`. New devices are picked up automatically.
-- **Scan my home.** Lists every critical or urgent alert (leak, smoke, gas, lock jammed, doorbell…) that no rule covers yet, and adds the ones you keep as one rule.
-- **Edit later.** Change an alert's value, timing, message or priority, or remove it; each alert keeps its own priority.
-- **Critical alerts repeat** every few minutes until you tap **Got it** on the phone (or the problem goes away). `home_alerts.acknowledge` stops them too.
-- **Daily summary.** Pick a time and Info alerts are collected into one notification instead of arriving one by one.
-- **Home Assistant repairs** can be forwarded as notifications (off by default) and disappear when the repair is gone.
-- **Phone extras** on `home_alerts.send`: `data` passes Companion app extras (action buttons, url, image) to phones.
-- **Explicit names**: alerts read like "Water detected · Leak sensor (Utility room)"; new rules get names like "Safety: Water detected, Smoke detected" or "Front door lock: Unlocked, Jammed". Every rule has a category, picked automatically and changeable in the wizard.
-- **Alerts page** in the sidebar (admins), in four tabs:
-  - **Now**: what needs attention, with acknowledge.
-  - **Recommended**: every alert worth having for your devices, by category (safety, security, doors and windows, devices, air, updates), plus whole-home battery and offline rules. Important ones are pre-ticked; pick what you want and install them in one go. Each category becomes one rule you can tune later. Open any item to see the exact device, sensor, area and current reading (whole-home rules list every entity they cover). Dismiss what you don't want; dismissed items can be restored.
-  - **Automations**: finds automations that notify your phones or PC directly and converts them in one click. Only those notification steps are swapped for one `home_alerts.send` (priority taken from the iOS interruption level, buttons/links/tags kept); triggers, conditions, speakers, TV overlays and notifications to other people stay as they are. Each conversion can be undone.
-  - **Rules**: grouped by category (Safety, Security, Doors & windows, Devices & appliances, Air quality, Batteries & connectivity, Updates, Other). Each card has an on/off switch, priority and destinations, and an **info** button that explains the rule in plain words (what it watches, when it alerts, where it goes right now, quiet hours, repeats, cooldown) and lists every sensor with its device, area, current reading and status, without opening the editor. **Add rule** and **Edit** open the rule wizard in a popup on the page; the edit popup can also delete the rule.
-  - **Activity**: a 14-day chart and a timeline. History is kept across restarts (last 500).
-- **`home_alerts.send` action** so existing automations use the same routing.
-- One switch per rule to mute it, and a "Last alert" sensor with the last 20 alerts.
+A Home Assistant integration that turns the devices you already have into useful notifications, without writing automations. One place for every alert, sent to your PC while you're using it and to your phone otherwise.
+
+- **Recommended alerts, installed in one go.** Home Alerts looks at your devices and suggests what is worth knowing: water leaks, smoke, doors left open, locks jammed, batteries low, devices offline. Tick what you want, press Install.
+- **Priorities that mean something.** Info is silent, Normal is a usual notification, Urgent breaks through iPhone Focus, Critical sounds even on silent and repeats until you tap **Got it**.
+- **Smart routing.** Alerts go to your PC while it's in use (for example with [go-hass-agent](https://github.com/joshuar/go-hass-agent)'s screen-lock sensor), otherwise to your phones. Critical alerts always reach the phones.
+- **Quiet hours, cooldowns, auto-clear and a daily summary**, so you only get what matters, when it matters.
+- **An Alerts page** to see what needs attention now, understand every rule at a glance, and move your existing notification automations over.
 
 ## Install
 
-Copy `custom_components/home_alerts` into your `config/custom_components`, restart, then **Settings → Devices & services → Add integration → Home Alerts**. Open **Alerts → Recommended** to add a starter set in one go, or add rules one by one with **Add alert rule** on the integration page.
+### HACS (recommended)
+
+[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=cbource&repository=ha-home-alerts&category=integration)
+
+Or in HACS: **⋮ → Custom repositories**, add `https://github.com/cbource/ha-home-alerts` as an **Integration**, then download **Home Alerts** and restart Home Assistant.
+
+### Manual
+
+Download `home_alerts.zip` from the [latest release](https://github.com/cbource/ha-home-alerts/releases/latest), unzip it into `config/custom_components/home_alerts`, and restart Home Assistant.
+
+### Set up
+
+[![Open your Home Assistant instance and start setting up Home Alerts.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=home_alerts)
+
+**Settings → Devices & services → Add integration → Home Alerts**, then:
+
+1. **Phones**: pick your Companion app notify services.
+2. **PC** (optional): its notify service and the entity that says it's in use, such as a screen-lock sensor.
+3. **Quiet hours and extras** (optional): quiet hours, daily summary time, critical repeat interval, forwarding Home Assistant repairs.
+
+Then open **Alerts → Recommended** in the sidebar and install a starter set.
 
 Requires Home Assistant 2026.10 or later.
 
-## Develop
+## The Alerts page
 
+Admins get an **Alerts** page in the sidebar with five tabs.
+
+| Tab | What it's for |
+| --- | --- |
+| **Now** | What needs attention, sorted by priority, with **Got it** for critical alerts. |
+| **Recommended** | Alerts worth having for your devices, by category, plus whole-home rules (any battery below 20 %, any device offline for 30 minutes). Open any item to see its exact device, sensor, area and current reading. Install in one go, or dismiss what you don't want. |
+| **Rules** | Your rules grouped by category, each with an on/off switch. **ⓘ** explains a rule in plain words and lists every sensor it watches; **Add rule** and **Edit** open the wizard in a popup. |
+| **Automations** | Finds automations that notify your phones or PC directly and converts them in one click (see below). |
+| **Activity** | A 14-day chart and a timeline of what was sent, where, and why. |
+
+## Rules
+
+A rule watches one or more entities and sends an alert when a condition becomes true.
+
+- **From a device**: pick a device and choose from suggested alerts for it. Settings and diagnostic entities stay hidden unless they matter (battery, problem, connectivity, updates).
+- **Any entity**: is / is not / above / below / unavailable / any new event, optionally only if it lasts N minutes.
+- **Many devices at once**: any battery below X %, or any device offline for N minutes, optionally limited to areas or labels. Devices labelled `intentionally_offline` are skipped. New devices are picked up automatically.
+- **Scan my home**: every critical or urgent alert no rule covers yet.
+
+Each rule has a name, a category, a priority (each alert can keep its own), destinations (Smart, phones, PC, Home Assistant notifications), a cooldown, and whether to clear the notification when the problem goes away. Every rule gets a switch entity so you can mute it, including from automations.
+
+## Converting existing automations
+
+The **Automations** tab lists automations that call your phones' or PC's notify services, or create Home Assistant notifications. **Convert** replaces only those steps with one `home_alerts.send`:
+
+- the priority comes from the iOS `interruption-level` (or critical sound), and you can change it before converting;
+- action buttons, links, images and tags are kept;
+- triggers, conditions, speakers, TV overlays and notifications to other people's phones are not touched.
+
+The original is saved, and **Undo** puts it back. Automations defined only in YAML (without an `id`) are listed but have to be edited by hand.
+
+## Actions
+
+### `home_alerts.send`
+
+Send through Home Alerts' routing, priorities and quiet hours from any automation or script.
+
+```yaml
+action: home_alerts.send
+data:
+  title: Front door
+  message: The front door has been unlocked for 15 minutes.
+  priority: urgent            # info | normal | urgent | critical
+  destinations: [smart]       # smart | phone | pc | in_app
+  tag: front-door             # a later alert with the same tag replaces this one
+  data:                       # Companion app extras for phones
+    url: /lovelace/security
+    actions:
+      - action: LOCK_FRONT_DOOR
+        title: Lock now
 ```
-pip install -r requirements_test.txt
-ruff check . && ruff format --check .
-pytest --cov
-```
+
+It returns the outcome (`sent`, `sent_fallback`, `held`, `digest`, `no_target`) and the targets reached.
+
+### `home_alerts.acknowledge`
+
+Stop a repeating critical alert (`tag`), or all of them (no data).
+
+## Entities
+
+- **Rule switches**: one per rule, to mute it.
+- **Last alert** sensor: the last alert, with the last 20 in its attributes, plus whether the PC is in use and how many entities are watched.
+
+## Notifications on a Linux or Windows PC
+
+Any notify service works as the PC target. [go-hass-agent](https://github.com/joshuar/go-hass-agent) gives you both a notify service and a screen-lock sensor for Smart routing.
+
+If the PC is in use but can't be reached, Smart routing falls back to the phones, and the Activity tab shows `sent_fallback`. Some go-hass-agent versions stop receiving notifications after Home Assistant restarts ([joshuar/go-hass-agent#1029](https://github.com/joshuar/go-hass-agent/issues/1029)); restarting the agent fixes it.
+
+## Privacy
+
+Everything stays in Home Assistant: no cloud service and no outside network connections. Rules live in the config entry. History, dismissed recommendations and copies of converted automations are stored in `.storage/home_alerts.*`.
+
+## Contributing
+
+Bug reports, alert ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md), and [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
 
 ## License
 
-MIT
+[MIT](LICENSE)

@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest an alert, a device type or an improvement.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to be alerted about, or do?
+    validations:
+      required: true
+  - type: textarea
+    id: devices
+    attributes:
+      label: Devices or entities involved
+      description: Integration, domain and device class help (for example binary_sensor / moisture from Zigbee2MQTT).
+  - type: textarea
+    id: idea
+    attributes:
+      label: How you imagine it

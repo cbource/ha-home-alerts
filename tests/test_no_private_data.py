@@ -30,6 +30,10 @@ FORBIDDEN = {
                 "tem" + "pest",
                 "minas" + "_tirith",
                 "Moore" + " Avenue",
+                "mich" + "elle",
+                "kiki" + "joli",
+                "bource" + "corp",
+                r"\bci" + r"an\b",
             ]
         ),
         re.I,
