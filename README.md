@@ -15,6 +15,27 @@ A Home Assistant integration that turns the devices you already have into useful
 - **Quiet hours, cooldowns, auto-clear and a daily summary**, so you only get what matters, when it matters.
 - **An Alerts page** to see what needs attention now, understand every rule at a glance, and move your existing notification automations over.
 
+<p align="center">
+  <img src="docs/screenshots/now.png" alt="The Alerts page: a critical water leak waiting to be acknowledged, with today's counts and where alerts are being sent" width="860">
+</p>
+
+<details>
+<summary><strong>More screenshots</strong></summary>
+
+| Recommended alerts, installed in one go | What a rule does, without opening the editor |
+| --- | --- |
+| ![Recommended tab with categories, ticked alerts and the details of a door lock](docs/screenshots/recommended.png) | ![Rule info: the rule explained in plain sentences and every sensor it watches](docs/screenshots/rule-info.png) |
+| **Rules grouped by category** | **Converting existing notification automations** |
+| ![Rules tab with Safety, Security and Doors & windows sections](docs/screenshots/rules.png) | ![Automations tab with automations ready to convert and one converted](docs/screenshots/automations.png) |
+| **Activity: 14-day chart and timeline** | **Dark theme** |
+| ![Activity tab with a stacked bar chart and today's timeline](docs/screenshots/activity.png) | ![The Now tab in a dark theme](docs/screenshots/now-dark.png) |
+
+<p align="center"><img src="docs/screenshots/phone.png" alt="The Alerts page on a phone" width="320"></p>
+
+Screenshots use a made-up demo home; regenerate them with `scripts/screenshots/make.sh`.
+
+</details>
+
 ## Install
 
 ### HACS (recommended)
@@ -59,7 +80,7 @@ A rule watches one or more entities and sends an alert when a condition becomes 
 
 - **From a device**: pick a device and choose from suggested alerts for it. Settings and diagnostic entities stay hidden unless they matter (battery, problem, connectivity, updates).
 - **Any entity**: is / is not / above / below / unavailable / any new event, optionally only if it lasts N minutes.
-- **Many devices at once**: any battery below X %, or any device offline for N minutes, optionally limited to areas or labels. Devices labelled `intentionally_offline` are skipped. New devices are picked up automatically.
+- **Many devices at once**: any battery below X %, or any device offline for N minutes, optionally limited to areas or labels. Devices labelled `intentionally_offline` are skipped. New devices are picked up automatically. Remove single entities (or add extra ones) from the rule's info view or when editing it.
 - **Scan my home**: every critical or urgent alert no rule covers yet.
 
 Each rule has a name, a category, a priority (each alert can keep its own), destinations (Smart, phones, PC, Home Assistant notifications), a cooldown, and whether to clear the notification when the problem goes away. Every rule gets a switch entity so you can mute it, including from automations.

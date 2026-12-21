@@ -28,6 +28,10 @@ To try changes in Home Assistant, copy `custom_components/home_alerts` into your
 | `config_flow.py` | Setup, options and the rule wizard |
 | `panel.py`, `frontend/panel.js` | The Alerts page and its websocket API |
 
+## Screenshots
+
+`scripts/screenshots/make.sh` renders the real Alerts page with the made-up home in `scripts/screenshots/demo.html` and writes `docs/screenshots/*.png`. It needs Node.js and Chromium (`CHROME=/path/to/chrome` if it isn't on your PATH), plus Pillow to shrink the images. Re-run it when the page changes.
+
 ## Adding a suggested alert
 
 Add a template to `TEMPLATES` in `suggest.py`, map its kind to a category in `naming.py`, and add a test in `tests/test_suggest.py`.

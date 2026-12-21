@@ -58,6 +58,10 @@ function pill(priority) {
   return el("span", { class: "pill", text: p.word, style: `--c:${p.colour}` });
 }
 
+function fillName(message, name) {
+  return (message || "").replaceAll("{name}", name || "").replace(/\{state\}\{unit\}|\{state\}/g, "…");
+}
+
 function timeOf(iso) {
   return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
@@ -459,7 +463,7 @@ class HomeAlertsPanel extends HTMLElement {
     if (!open) return row;
     return el("div", { class: "item-wrap" }, row,
       el("div", { class: "item-more" },
-        this._detailGrid(item.details, [["Alerts when", item.when], ["Message", item.message]]),
+        this._detailGrid(item.details, [["Alerts when", item.when], ["Message", fillName(item.message, item.details.sensor)]]),
         el("div", { class: "row-end" },
           el("button", { class: "link", onclick: () => this._dismiss(item.key, true) },
             icon("mdi:eye-off-outline"), el("span", { text: "Dismiss" })))));
@@ -819,6 +823,26 @@ class HomeAlertsPanel extends HTMLElement {
     this._drawInfo();
   }
 
+  async _member(rule, entity, include) {
+    try {
+      await this._hass.callWS({ type: "home_alerts/group_member", rule_id: rule.id, entity_id: entity.entity_id, include });
+      this._flash(include ? `${entity.where} added back` : `${entity.where} removed from this rule`);
+    } catch (err) {
+      if (this._info) this._info.error = err.message || String(err);
+    }
+    // The rule reloads after the change; read it again once it is back.
+    setTimeout(async () => {
+      if (!this._info || !this._info.rule) return;
+      try {
+        this._info.data = await this._hass.callWS({ type: "home_alerts/rule", rule_id: rule.id });
+      } catch (err) {
+        this._info.error = err.message || String(err);
+      }
+      this._drawInfo();
+      this._load();
+    }, 1200);
+  }
+
   _closeInfo() {
     this._info = null;
     this._dialog = null;
@@ -851,13 +875,33 @@ class HomeAlertsPanel extends HTMLElement {
             el("div", { class: "item-name", text: `${c.label} · ${c.where}` }),
             el("div", { class: "item-label", text: `Alerts when ${c.sensor} ${c.when}` }),
             el("div", { class: "item-label mono", text: c.entity_id }),
-            c.message ? el("div", { class: "item-label", text: `Message: ${c.message}` }) : null),
+            c.message ? el("div", { class: "item-label", text: `Message: ${fillName(c.message, c.sensor)}` }) : null),
           el("div", { class: "cover-side" }, pill(c.priority),
             el("span", { class: "cover-state", text: c.state }),
-            el("span", { text: word }))));
+            el("span", { text: c.added ? `${word} · added by you` : word }),
+            d.group ? el("button", { class: "link danger small-link", title: "Stop watching this entity",
+              onclick: () => this._member(d, c, false) }, icon("mdi:minus-circle-outline"), el("span", { text: "Remove" })) : null)));
       }
       if (d.count > d.checks.length) watch.append(el("div", { class: "item-label pad", text: `…and ${d.count - d.checks.length} more` }));
       body.append(watch);
+      if (d.group) {
+        body.append(el("div", { class: "row-end" },
+          el("button", { class: "btn small ghost-dark", onclick: () => { const rule = info.rule; this._closeInfo(); this._openFlow(rule); } },
+            icon("mdi:plus"), el("span", { text: "Add entities or change filters" }))));
+        if (d.excluded.length) {
+          body.append(el("h2", { class: "section", text: `Removed (${d.excluded.length})` }));
+          const removed = el("div", { class: "card watch" });
+          for (const c of d.excluded) {
+            removed.append(el("div", { class: "watch-row" },
+              el("div", { class: "item-text" },
+                el("div", { class: "item-name", text: c.where }),
+                el("div", { class: "item-label mono", text: c.entity_id })),
+              el("button", { class: "link", onclick: () => this._member(d, c, true) },
+                icon("mdi:plus-circle-outline"), el("span", { text: "Add back" }))));
+          }
+          body.append(removed);
+        }
+      }
     }
     const footer = el("div", { class: "dlg-foot" }, el("div", { class: "grow" }),
       el("button", { class: "btn ghost-dark", onclick: () => this._closeInfo() }, el("span", { text: "Close" })),
@@ -1291,6 +1335,7 @@ const STYLE = `
   .auto-line { display:flex; align-items:center; gap:8px; } .auto-line ha-icon { --mdc-icon-size:18px; }
   .auto-line.warn { color:var(--warning-color, #f76b15); }
   .auto-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .auto-actions .link { display:inline-flex; align-items:center; gap:6px; }
   .status { font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; }
   .status.ready { color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); }
   .status.ok { color:#2f9e44; background:color-mix(in srgb, #2f9e44 14%, transparent); }
@@ -1313,6 +1358,8 @@ const STYLE = `
   .dot-status { width:10px; height:10px; border-radius:50%; margin-top:6px; flex:none; background:#2f9e44; }
   .dot-status.warn { background:#f76b15; } .dot-status.bad { background:#e5484d; }
   .pad { padding:8px 14px; }
+  .small-link { font-size:12px; padding:2px 0; display:inline-flex; align-items:center; gap:3px; }
+  .small-link ha-icon { --mdc-icon-size:15px; }
   @media (max-width:600px) {
     .page { padding:12px 10px 96px; }
     .hero { padding:18px; border-radius:20px; }

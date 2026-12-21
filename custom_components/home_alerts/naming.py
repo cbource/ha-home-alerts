@@ -11,7 +11,14 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .conditions import describe
-from .const import COND_UNAVAILABLE, CONF_CONDITION, CONF_ENTITY_ID, CONF_GROUP, CONF_VALUE
+from .const import (
+    COND_BELOW,
+    COND_UNAVAILABLE,
+    CONF_CONDITION,
+    CONF_ENTITY_ID,
+    CONF_GROUP,
+    CONF_VALUE,
+)
 from .suggest import OFFLINE, TEMPLATES, Template, _device_class, entity_name
 
 CONF_CATEGORY = "category"
@@ -76,10 +83,23 @@ def template_for(hass: HomeAssistant, check: dict[str, Any]) -> Template | None:
 
 def check_label(hass: HomeAssistant, check: dict[str, Any]) -> str:
     """'Water detected', or the condition in words for custom checks."""
+    minutes = check.get("for_minutes") or 0
+    if check[CONF_CONDITION] == COND_UNAVAILABLE:
+        return f"Offline {minutes} min" if minutes else "Offline"
+    if check[CONF_CONDITION] == COND_BELOW and _is_battery(hass, check[CONF_ENTITY_ID]):
+        return f"Battery below {check.get(CONF_VALUE)} %"
     template = template_for(hass, check)
     if template is not None:
         return template.label
     return describe(check).capitalize()
+
+
+def _is_battery(hass: HomeAssistant, entity_id: str) -> bool:
+    entry = er.async_get(hass).async_get(entity_id)
+    if entry is not None:
+        return _device_class(hass, entry) == "battery"
+    state = hass.states.get(entity_id)
+    return state is not None and state.attributes.get("device_class") == "battery"
 
 
 def infer_category(hass: HomeAssistant, data: dict[str, Any]) -> str:

@@ -41,7 +41,20 @@ FORBIDDEN = {
     "home assistant url with token": re.compile(r"/private_[A-Za-z0-9_-]{8,}"),
 }
 
-TEXT_SUFFIXES = {".py", ".md", ".json", ".yaml", ".yml", ".toml", ".txt", ".svg", ""}
+TEXT_SUFFIXES = {
+    ".py",
+    ".md",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".txt",
+    ".svg",
+    ".js",
+    ".html",
+    ".sh",
+    "",
+}
 
 
 def _tracked_files() -> list[Path]:

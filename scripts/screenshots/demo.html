@@ -1,0 +1,212 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Home Alerts demo</title>
+<!-- Renders the real Alerts page with a made-up home, for README screenshots.
+     scripts/screenshots/make.sh builds icons.js next to this file and runs it in headless Chromium. -->
+<style>
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: Roboto, "Noto Sans", "DejaVu Sans", sans-serif;
+    --primary-color: #03a9f4;
+    --primary-text-color: #212121;
+    --secondary-text-color: #727272;
+    --text-primary-color: #fff;
+    --primary-background-color: #fafafa;
+    --secondary-background-color: #f0f0f2;
+    --card-background-color: #fff;
+    --divider-color: rgba(0, 0, 0, .12);
+    --disabled-color: #bdbdbd;
+    --app-header-background-color: #03a9f4;
+    --app-header-text-color: #fff;
+  }
+  body.dark {
+    --primary-text-color: #e1e1e1;
+    --secondary-text-color: #9b9b9b;
+    --primary-background-color: #111111;
+    --secondary-background-color: #202020;
+    --card-background-color: #1c1c1c;
+    --divider-color: rgba(225, 225, 225, .12);
+    --app-header-background-color: #101e24;
+  }
+</style>
+<script src="icons.js"></script>
+<script>
+  // Minimal stand-in for Home Assistant's <ha-icon>.
+  customElements.define("ha-icon", class extends HTMLElement {
+    static get observedAttributes() { return ["icon"]; }
+    connectedCallback() { this.draw(); }
+    attributeChangedCallback() { this.draw(); }
+    draw() {
+      const size = getComputedStyle(this).getPropertyValue("--mdc-icon-size").trim() || "24px";
+      const path = (window.MDI || {})[this.getAttribute("icon")] || "";
+      this.style.display = "inline-flex";
+      this.innerHTML = `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="currentColor"><path d="${path}"></path></svg>`;
+    }
+  });
+</script>
+</head>
+<body>
+<script type="module">
+const params = new URLSearchParams(location.search);
+if (params.get("theme") === "dark") document.body.classList.add("dark");
+
+const now = Date.now();
+const ago = (min) => new Date(now - min * 60000).toISOString();
+const day = (offset) => {
+  const d = new Date(now - offset * 86400000);
+  return d.toISOString().slice(0, 10);
+};
+const counts = [[0,1,3,2],[0,0,2,4],[0,2,1,3],[1,1,4,2],[0,0,1,5],[0,1,2,2],[0,0,3,1],[0,2,2,4],[0,1,1,2],[0,0,2,3],[1,0,3,2],[0,1,2,1],[0,2,4,3],[1,1,2,2]];
+const stats = {
+  days: counts.map(([critical, urgent, normal, info], i) => ({ date: day(13 - i), critical, urgent, normal, info })),
+  total: counts.flat().reduce((a, b) => a + b, 0),
+  acknowledged: 3,
+};
+
+const CATEGORIES = [
+  { id: "safety", title: "Safety", icon: "mdi:shield-alert" },
+  { id: "security", title: "Security", icon: "mdi:shield-home" },
+  { id: "openings", title: "Doors & windows", icon: "mdi:door-open" },
+  { id: "devices", title: "Devices & appliances", icon: "mdi:robot-vacuum-alert" },
+  { id: "air", title: "Air quality", icon: "mdi:air-filter" },
+  { id: "maintenance", title: "Batteries & connectivity", icon: "mdi:battery-heart-variant" },
+  { id: "updates", title: "Updates", icon: "mdi:package-up" },
+  { id: "other", title: "Other", icon: "mdi:bell-outline" },
+];
+
+const overview = {
+  loaded: true, entry_id: "demo", pc_in_use: true, has_pc: true, quiet: false,
+  held: 0, digest: 2, digest_time: "19:00",
+  categories: CATEGORIES,
+  rules: [
+    { id: "r1", title: "Safety: Water detected, Smoke detected", enabled: true, switch: "switch.r1", watched: 5, group: false, priority: "critical", destinations: ["smart"], category: "safety" },
+    { id: "r2", title: "Front door lock: Unlocked 15 min, Jammed", enabled: true, switch: "switch.r2", watched: 2, group: false, priority: "urgent", destinations: ["smart"], category: "security" },
+    { id: "r3", title: "Doors & windows: Left open 10 min", enabled: true, switch: "switch.r3", watched: 9, group: false, priority: "normal", destinations: ["smart"], category: "openings" },
+    { id: "r4", title: "Washing machine: Finished", enabled: false, switch: "switch.r4", watched: 1, group: false, priority: "info", destinations: ["phone", "pc"], category: "devices" },
+    { id: "r5", title: "Any battery below 20 %", enabled: true, switch: "switch.r5", watched: 23, group: true, priority: "info", destinations: ["smart"], category: "maintenance" },
+    { id: "r6", title: "Any device offline for 30 min", enabled: true, switch: "switch.r6", watched: 41, group: true, priority: "normal", destinations: ["smart", "in_app"], category: "maintenance" },
+  ],
+  automations: [
+    { entity_id: "automation.baby_monitor", id: "1", title: "Nursery: crying detected", description: "", enabled: true, converted: true, category: "security", category_chosen: true, priority: "urgent", destinations: ["smart"], triggers: ["Nursery camera crying sound changes to on for 2 seconds"], sends: [{ title: "Nursery", message: "The baby is crying", priority: "urgent", destinations: ["smart"] }], last_triggered: ago(300) },
+  ],
+  active: [
+    { tag: "a1", rule: "Safety: Water detected, Smoke detected", entity_id: "binary_sensor.kitchen_leak", name: "Water detected · Kitchen leak sensor (Kitchen)", priority: "critical", acked: false, notified: true },
+    { tag: "a2", rule: "Doors & windows: Left open 10 min", entity_id: "binary_sensor.patio_door", name: "Left open 10 min · Patio door (Living room)", priority: "normal", acked: false, notified: true },
+    { tag: "a3", rule: "Any battery below 20 %", entity_id: "sensor.hall_motion_battery", name: "Battery below 20 % · Hall motion sensor (Hallway)", priority: "info", acked: false, notified: true },
+  ],
+  history: [
+    { time: ago(4), rule: "Safety", title: "Kitchen leak sensor", message: "Water detected in the kitchen", outcome: "sent", targets: ["pc:desktop", "phone:phone"], priority: "critical" },
+    { time: ago(22), rule: "Doors & windows", title: "Patio door", message: "Left open for 10 minutes", outcome: "sent", targets: ["pc:desktop"], priority: "normal" },
+    { time: ago(65), rule: "Any battery below 20 %", title: "Hall motion sensor", message: "Battery at 18 %", outcome: "digest", targets: [], priority: "info" },
+    { time: ago(190), rule: "Front door lock", title: "Front door", message: "Unlocked for 15 minutes", outcome: "sent_fallback", targets: ["phone:phone"], priority: "urgent" },
+    { time: ago(300), rule: "Nursery: crying detected", title: "Nursery", message: "The baby is crying", outcome: "sent", targets: ["phone:phone"], priority: "urgent" },
+    { time: ago(60 * 26), rule: "Any device offline for 30 min", title: "Garden plug", message: "Garden plug has been offline for 30 minutes", outcome: "held", targets: [], priority: "normal" },
+    { time: ago(60 * 27), rule: "", title: "Acknowledged", message: "all", outcome: "acknowledged", targets: [], priority: "" },
+    { time: ago(60 * 30), rule: "Safety", title: "Smoke alarm test", message: "Smoke detected in the hallway", outcome: "sent", targets: ["phone:phone", "in_app"], priority: "critical" },
+  ],
+  stats,
+};
+
+const det = (device, sensor, area, entity_id, state, model) =>
+  ({ device, sensor, area, entity_id, state, model, integration: "zha" });
+const recommendations = {
+  groups: [
+    { key: "group:offline", title: "Any device offline for 30 minutes", name: "Any device offline for 30 minutes", icon: "mdi:lan-disconnect",
+      description: "Label devices that are often off 'intentionally_offline' first, or this gets noisy.", priority: "normal", count: 41, default: false, entities: [] },
+  ],
+  categories: [
+    { id: "safety", title: "Safety", icon: "mdi:shield-alert", items: [
+      { key: "k1", name: "Smoke detected · Bedroom smoke alarm (Bedroom)", subtitle: "Smoke · binary_sensor.bedroom_smoke", label: "Smoke detected", priority: "critical", when: "is on", message: "{name}: smoke detected", default: true,
+        details: det("Bedroom smoke alarm", "Bedroom smoke alarm Smoke", "Bedroom", "binary_sensor.bedroom_smoke", "off", "Heiman HS1SA") },
+      { key: "k2", name: "Water detected · Bathroom leak sensor (Bathroom)", subtitle: "Water · binary_sensor.bathroom_leak", label: "Water detected", priority: "critical", when: "is on", message: "{name}: water detected", default: true,
+        details: det("Bathroom leak sensor", "Bathroom leak sensor Water", "Bathroom", "binary_sensor.bathroom_leak", "off", "Aqara SJCGQ11LM") },
+    ] },
+    { id: "security", title: "Security", icon: "mdi:shield-home", items: [
+      { key: "k3", name: "Jammed · Back door lock (Utility room)", subtitle: "Back door lock · lock.back_door", label: "Jammed", priority: "urgent", when: "is jammed", message: "{name} is jammed", default: true,
+        details: det("Back door lock", "Back door lock", "Utility room", "lock.back_door", "locked", "Nuki Smart Lock 4") },
+      { key: "k4", name: "Tampered · Garage motion sensor (Garage)", subtitle: "Tamper · binary_sensor.garage_motion_tamper", label: "Tampered", priority: "urgent", when: "is on", message: "{name}: tampered", default: true,
+        details: det("Garage motion sensor", "Garage motion sensor Tamper", "Garage", "binary_sensor.garage_motion_tamper", "off", "Philips SML001") },
+    ] },
+    { id: "openings", title: "Doors & windows", icon: "mdi:door-open", items: [
+      { key: "k5", name: "Left open 10 min · Bedroom window (Bedroom)", subtitle: "Window · binary_sensor.bedroom_window", label: "Left open 10 min", priority: "normal", when: "is on for 10 min", message: "{name} has been open for 10 minutes", default: true,
+        details: det("Bedroom window", "Bedroom window Window", "Bedroom", "binary_sensor.bedroom_window", "off", "Aqara MCCGQ11LM") },
+      { key: "k6", name: "Left open 10 min · Garage door (Garage)", subtitle: "Door · binary_sensor.garage_door", label: "Left open 10 min", priority: "normal", when: "is on for 10 min", message: "{name} has been open for 10 minutes", default: true,
+        details: det("Garage door", "Garage door Door", "Garage", "binary_sensor.garage_door", "off", "Sonoff SNZB-04") },
+    ] },
+    { id: "updates", title: "Updates", icon: "mdi:package-up", items: [
+      { key: "k7", name: "Update available · Living room speaker (Living room)", subtitle: "Firmware · update.living_room_speaker", label: "Update available", priority: "info", when: "is on", message: "{name}: update available", default: false,
+        details: det("Living room speaker", "Living room speaker Firmware", "Living room", "update.living_room_speaker", "off", "Sonos One") },
+    ] },
+  ],
+  dismissed: [
+    { key: "k9", kind: "alert", name: "Problem · Robot vacuum (Living room)", subtitle: "Error · sensor.robot_vacuum_error" },
+  ],
+};
+
+const ruleInfo = {
+  id: "r1", title: "Safety: Water detected, Smoke detected", category: "safety", category_title: "Safety",
+  priority: "critical", destinations: ["smart"], enabled: true, group: false, count: 4,
+  summary: [
+    "Watches 4 sensors and alerts when any of the conditions below becomes true.",
+    "Priority Critical: sounds even when the phone is on silent.",
+    "Sends to Smart (your PC while you use it, otherwise your phones). Right now that means: PC (desktop), phone (phone).",
+    "Gets through during quiet hours (22:30 to 07:00).",
+    "Critical alerts repeat every 5 min until you press 'Got it'.",
+    "Won't send the same alert again within 30 min.",
+    "Removes the notification when the problem goes away.",
+  ],
+  checks: [
+    { ...det("Kitchen leak sensor", "Kitchen leak sensor Water", "Kitchen", "binary_sensor.kitchen_leak", "on"), where: "Kitchen leak sensor (Kitchen)", label: "Water detected", when: "is on", message: "{name}: water detected", priority: "critical", status: "alerting" },
+    { ...det("Washer leak sensor", "Washer leak sensor Water", "Utility room", "binary_sensor.washer_leak", "off"), where: "Washer leak sensor (Utility room)", label: "Water detected", when: "is on", message: "{name}: water detected", priority: "critical", status: "ok" },
+    { ...det("Hallway smoke alarm", "Hallway smoke alarm Smoke", "Hallway", "binary_sensor.hallway_smoke", "off"), where: "Hallway smoke alarm (Hallway)", label: "Smoke detected", when: "is on", message: "{name}: smoke detected", priority: "critical", status: "ok" },
+    { ...det("Kitchen smoke alarm", "Kitchen smoke alarm Smoke", "Kitchen", "binary_sensor.kitchen_smoke", "off"), where: "Kitchen smoke alarm (Kitchen)", label: "Smoke detected", when: "is on", message: "{name}: smoke detected", priority: "critical", status: "ok" },
+  ],
+  excluded: [],
+};
+
+const automations = [
+  { entity_id: "automation.front_door", name: "Front door unlocked or left open", id: "2", editable: true, converted: false, enabled: true, replaced: 2, sends: 1, priority: "urgent", kept: ["notify.mobile_app_partner_phone"], notes: [] },
+  { entity_id: "automation.alarm", name: "Alarm triggered while away", id: "3", editable: true, converted: false, enabled: true, replaced: 3, sends: 1, priority: "critical", kept: [], notes: [] },
+  { entity_id: "automation.baby_monitor", name: "Nursery: crying detected", id: "1", editable: true, converted: true, enabled: true, replaced: 0, sends: 0, priority: "urgent", kept: ["notify.mobile_app_partner_phone"], notes: [] },
+  { entity_id: "automation.legacy", name: "Garage left open (YAML)", id: null, editable: false, converted: false, enabled: true, replaced: 1, sends: 1, priority: "normal", kept: [], notes: [] },
+];
+
+const hass = {
+  language: "en",
+  localize: (key) => key,
+  async callWS(msg) {
+    switch (msg.type) {
+      case "home_alerts/overview": return overview;
+      case "home_alerts/recommendations": return recommendations;
+      case "home_alerts/rule": return ruleInfo;
+      case "home_alerts/automations": return { automations };
+      default: return {};
+    }
+  },
+  async callService() {},
+  async callApi() { return {}; },
+  async loadBackendTranslation() { return hass.localize; },
+};
+
+await import("../../custom_components/home_alerts/frontend/panel.js");
+const panel = document.createElement("home-alerts-panel");
+panel.narrow = params.get("narrow") === "1";
+document.body.append(panel);
+panel.hass = hass;
+await new Promise((r) => setTimeout(r, 300));
+
+const tab = params.get("tab") || "now";
+if (tab !== "now") panel._setTab(tab);
+await new Promise((r) => setTimeout(r, 300));
+if (tab === "recommended") {
+  panel._expanded.add("k3");
+  panel._render();
+}
+if (params.get("info")) panel._openInfo(overview.rules[0]);
+await new Promise((r) => setTimeout(r, 300));
+document.title = "ready";
+</script>
+</body>
+</html>

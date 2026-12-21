@@ -60,7 +60,9 @@ from .const import (
 )
 from .group import (
     CONF_AREAS,
+    CONF_EXCLUDE_ENTITIES,
     CONF_EXCLUDE_LABELS,
+    CONF_INCLUDE_ENTITIES,
     CONF_KIND,
     CONF_LABELS,
     CONF_THRESHOLD,
@@ -433,6 +435,12 @@ class RuleFlow(ConfigSubentryFlow):
                 vol.Optional(CONF_EXCLUDE_LABELS): selector.LabelSelector(
                     selector.LabelSelectorConfig(multiple=True)
                 ),
+                vol.Optional(CONF_INCLUDE_ENTITIES): selector.EntitySelector(
+                    selector.EntitySelectorConfig(multiple=True)
+                ),
+                vol.Optional(CONF_EXCLUDE_ENTITIES): selector.EntitySelector(
+                    selector.EntitySelectorConfig(multiple=True)
+                ),
             }
         )
 
@@ -445,6 +453,8 @@ class RuleFlow(ConfigSubentryFlow):
             CONF_AREAS: list(user_input.get(CONF_AREAS) or []),
             CONF_LABELS: list(user_input.get(CONF_LABELS) or []),
             CONF_EXCLUDE_LABELS: list(user_input.get(CONF_EXCLUDE_LABELS) or []),
+            CONF_INCLUDE_ENTITIES: list(user_input.get(CONF_INCLUDE_ENTITIES) or []),
+            CONF_EXCLUDE_ENTITIES: list(user_input.get(CONF_EXCLUDE_ENTITIES) or []),
         }
 
     async def async_step_group(

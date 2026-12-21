@@ -146,11 +146,15 @@
             "for_minutes": "Only if it lasts (minutes)",
             "areas": "Only these areas (optional)",
             "labels": "Only with these labels (optional)",
-            "exclude_labels": "Skip devices with these labels"
+            "exclude_labels": "Skip devices with these labels",
+            "include_entities": "Always include",
+            "exclude_entities": "Never include"
           },
           "data_description": {
             "threshold": "Used by the battery rule only.",
-            "for_minutes": "For 'device offline', how long it must be unavailable before you are told."
+            "for_minutes": "For 'device offline', how long it must be unavailable before you are told.",
+            "include_entities": "Extra entities to watch even if they do not match (for example a battery sensor without the battery device class).",
+            "exclude_entities": "Entities to leave out, even if they match. They stay out when new devices are picked up."
           }
         },
         "scan": {
@@ -193,11 +197,15 @@
             "for_minutes": "Only if it lasts (minutes)",
             "areas": "Only these areas (optional)",
             "labels": "Only with these labels (optional)",
-            "exclude_labels": "Skip devices with these labels"
+            "exclude_labels": "Skip devices with these labels",
+            "include_entities": "Always include",
+            "exclude_entities": "Never include"
           },
           "data_description": {
             "threshold": "Used by the battery rule only.",
-            "for_minutes": "For 'device offline', how long it must be unavailable before you are told."
+            "for_minutes": "For 'device offline', how long it must be unavailable before you are told.",
+            "include_entities": "Extra entities to watch even if they do not match (for example a battery sensor without the battery device class).",
+            "exclude_entities": "Entities to leave out, even if they match. They stay out when new devices are picked up."
           }
         },
         "edit_checks": {

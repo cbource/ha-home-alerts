@@ -15,6 +15,7 @@ from homeassistant.loader import async_get_integration
 from .const import CONF_SIDEBAR, DOMAIN, PRIORITIES, SUBENTRY_RULE
 from .convert import async_prepare, async_scan
 from .explain import explain_rule
+from .group import change_members
 from .linked import async_linked, set_category
 from .naming import category_info, infer_category
 from .recommend import async_dismiss, async_install, async_recommendations
@@ -42,6 +43,7 @@ async def async_update_panel(hass: HomeAssistant, entry_settings: dict[str, Any]
             ws_undo,
             ws_rule,
             ws_automation_category,
+            ws_group_member,
         ):
             websocket_api.async_register_command(hass, command)
         hass.data[_WS_DONE] = True
@@ -277,4 +279,29 @@ def ws_automation_category(
     if (entry := _guard(hass, connection, msg)) is None:
         return
     set_category(entry.runtime_data, msg["entity_id"], msg.get("category"))
+    connection.send_result(msg["id"], {"ok": True})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "home_alerts/group_member",
+        vol.Required("rule_id"): str,
+        vol.Required("entity_id"): str,
+        vol.Required("include"): bool,
+    }
+)
+@callback
+def ws_group_member(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Add an entity to a whole-home rule, or remove it for good."""
+    if (entry := _guard(hass, connection, msg)) is None:
+        return
+    sub = entry.subentries.get(msg["rule_id"])
+    if sub is None or not sub.data.get("group"):
+        connection.send_error(msg["id"], "not_found", "No such whole-home rule")
+        return
+    group = change_members(sub.data["group"], msg["entity_id"], msg["include"])
+    hass.config_entries.async_update_subentry(entry, sub, data={**sub.data, "group": group})
     connection.send_result(msg["id"], {"ok": True})

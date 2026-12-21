@@ -30,6 +30,8 @@ CONF_THRESHOLD = "threshold"
 CONF_AREAS = "areas"
 CONF_LABELS = "labels"
 CONF_EXCLUDE_LABELS = "exclude_labels"
+CONF_INCLUDE_ENTITIES = "include_entities"
+CONF_EXCLUDE_ENTITIES = "exclude_entities"
 
 DEFAULT_EXCLUDE_LABEL = "intentionally_offline"
 
@@ -72,7 +74,45 @@ def _check(entity_id: str, condition: str, value: Any, minutes: int, message: st
 
 
 def resolve_group(hass: HomeAssistant, cfg: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return the checks a group rule stands for right now."""
+    """Return the checks a group rule stands for right now.
+
+    Entities removed by hand never come back; entities added by hand are always watched.
+    """
+    excluded = set(cfg.get(CONF_EXCLUDE_ENTITIES) or [])
+    checks = [c for c in _resolve(hass, cfg) if c[CONF_ENTITY_ID] not in excluded]
+    present = {c[CONF_ENTITY_ID] for c in checks}
+    minutes = int(cfg.get(CONF_FOR_MINUTES) or 0)
+    for entity_id in cfg.get(CONF_INCLUDE_ENTITIES) or []:
+        if entity_id in present or entity_id in excluded:
+            continue
+        present.add(entity_id)
+        if cfg[CONF_KIND] == GROUP_BATTERY:
+            if entity_id.startswith("binary_sensor."):
+                checks.append(_check(entity_id, COND_STATE, "on", minutes, "{name}: battery low"))
+            else:
+                checks.append(
+                    _check(
+                        entity_id,
+                        COND_BELOW,
+                        cfg.get(CONF_THRESHOLD, 20),
+                        minutes,
+                        "{name}: battery at {state}{unit}",
+                    )
+                )
+        else:
+            checks.append(
+                _check(
+                    entity_id,
+                    COND_UNAVAILABLE,
+                    None,
+                    minutes,
+                    "{name} has been offline for " + str(minutes) + " minutes",
+                )
+            )
+    return sorted(checks, key=lambda c: c[CONF_ENTITY_ID])
+
+
+def _resolve(hass: HomeAssistant, cfg: dict[str, Any]) -> list[dict[str, Any]]:
     ent_reg = er.async_get(hass)
     dev_reg = dr.async_get(hass)
     minutes = int(cfg.get(CONF_FOR_MINUTES) or 0)
@@ -124,3 +164,17 @@ def resolve_group(hass: HomeAssistant, cfg: dict[str, Any]) -> list[dict[str, An
         )
         checks.append(_check(entry.entity_id, COND_UNAVAILABLE, None, minutes, message))
     return sorted(checks, key=lambda c: c[CONF_ENTITY_ID])
+
+
+def change_members(cfg: dict[str, Any], entity_id: str, include: bool) -> dict[str, Any]:
+    """Add an entity to a group rule, or remove it for good."""
+    new = dict(cfg)
+    inc = [e for e in new.get(CONF_INCLUDE_ENTITIES) or [] if e != entity_id]
+    exc = [e for e in new.get(CONF_EXCLUDE_ENTITIES) or [] if e != entity_id]
+    if include:
+        inc.append(entity_id)
+    else:
+        exc.append(entity_id)
+    new[CONF_INCLUDE_ENTITIES] = inc
+    new[CONF_EXCLUDE_ENTITIES] = exc
+    return new

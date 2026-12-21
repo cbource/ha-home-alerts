@@ -4,6 +4,16 @@ All notable changes to Home Alerts. Versions follow [Semantic Versioning](https:
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-21
+
+### Added
+- Whole-home rules (any battery low, any device offline): remove an entity from the rule's info view, add it back later, or always include extra entities. Also available as **Always include** and **Never include** when editing the rule. Removed entities stay out when new devices are picked up.
+- Screenshots in the README, made from a demo home with `scripts/screenshots/make.sh`.
+
+### Changed
+- Battery and offline alerts are named "Battery below 20 %" and "Offline 30 min" instead of "Below 20" and "Offline 30 min" for any timing.
+- Messages in the details views show the device name instead of `{name}`.
+
 ## [0.6.1] - 2026-12-21
 
 ### Added
@@ -69,7 +79,8 @@ All notable changes to Home Alerts. Versions follow [Semantic Versioning](https:
 ### Added
 - First release: device-first alert rules with suggestions, priorities, smart routing, quiet hours, cooldown, auto-clear, per-rule switches, Last alert sensor and the `home_alerts.send` action.
 
-[Unreleased]: https://github.com/cbource/ha-home-alerts/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/cbource/ha-home-alerts/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/cbource/ha-home-alerts/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/cbource/ha-home-alerts/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/cbource/ha-home-alerts/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/cbource/ha-home-alerts/compare/v0.4.0...v0.5.0

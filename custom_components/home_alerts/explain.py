@@ -28,7 +28,9 @@ from .const import (
 )
 from .group import (
     CONF_AREAS,
+    CONF_EXCLUDE_ENTITIES,
     CONF_EXCLUDE_LABELS,
+    CONF_INCLUDE_ENTITIES,
     CONF_KIND,
     CONF_LABELS,
     CONF_THRESHOLD,
@@ -174,6 +176,8 @@ def explain_rule(hass: HomeAssistant, engine: Any, sub: ConfigSubentry) -> dict[
                 "message": check.get(CONF_MESSAGE),
                 "priority": check.get(CONF_PRIORITY) or priority,
                 "status": status,
+                "added": bool(group)
+                and check[CONF_ENTITY_ID] in (group.get(CONF_INCLUDE_ENTITIES) or []),
             }
         )
     category = infer_category(hass, data)
@@ -189,4 +193,8 @@ def explain_rule(hass: HomeAssistant, engine: Any, sub: ConfigSubentry) -> dict[
         "summary": summary,
         "count": len(checks),
         "checks": items,
+        "excluded": [
+            {**details(hass, e), "where": where(details(hass, e))}
+            for e in ((group.get(CONF_EXCLUDE_ENTITIES) or []) if group else [])
+        ],
     }
